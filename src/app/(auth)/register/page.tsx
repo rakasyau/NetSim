@@ -18,6 +18,12 @@ export default function RegisterPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (new TextEncoder().encode(password).length > 72) {
+      setError("Password maksimal 72 byte UTF-8.");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -35,7 +41,6 @@ export default function RegisterPage() {
         return;
       }
 
-      // Langsung login otomatis setelah register
       const signInRes = await signIn("credentials", {
         email,
         password,
@@ -64,19 +69,24 @@ export default function RegisterPage() {
       </p>
 
       {error && (
-        <div className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5">
+        <div
+          role="alert"
+          className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5"
+        >
           {error}
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="reg-name" className="block label-caps text-secondary mb-1.5">
             Nama Lengkap
           </label>
           <input
+            id="reg-name"
             type="text"
             required
+            autoComplete="name"
             className="input-dark"
             placeholder="Agus Gokil"
             value={name}
@@ -85,12 +95,14 @@ export default function RegisterPage() {
         </div>
 
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="reg-email" className="block label-caps text-secondary mb-1.5">
             Email
           </label>
           <input
+            id="reg-email"
             type="email"
             required
+            autoComplete="email"
             className="input-dark"
             placeholder="nama@email.com"
             value={email}
@@ -99,25 +111,29 @@ export default function RegisterPage() {
         </div>
 
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="reg-password" className="block label-caps text-secondary mb-1.5">
             Password
           </label>
           <input
+            id="reg-password"
             type="password"
             required
             minLength={8}
+            maxLength={72}
+            autoComplete="new-password"
             className="input-dark"
-            placeholder="Minimal 8 karakter"
+            placeholder="8–72 karakter"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
         </div>
 
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="reg-institution" className="block label-caps text-secondary mb-1.5">
             Institusi <span className="normal-case text-dim font-normal">(opsional)</span>
           </label>
           <input
+            id="reg-institution"
             type="text"
             className="input-dark"
             placeholder="Sekolah / Kampus / Perusahaan"

@@ -3,10 +3,10 @@
 /* ---------------------------------------------------------
  * TopologyCanvas — kanvas React Flow:
  * drag-drop node dari toolbelt, kabel antar interface,
- * zoom/pan, snap grid, minimap, undo/redo (Ctrl+Z/Y),
- * hapus (Del), auto-save debounce 2 detik.
+ * zoom/pan akurat, snap grid, minimap, undo/redo (Ctrl+Z/Y)
+ * aman dari input/dialog, auto-save debounce 2 detik + guard.
  * ------------------------------------------------------- */
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ReactFlow,
   Controls,
@@ -14,29 +14,43 @@ import {
   ReactFlowProvider,
   useReactFlow,
   type Connection,
-  type Edge,
-  type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
 import { NodeCard } from "@/components/editor/node-card";
 import { useEditorStore } from "@/components/editor/editor-store";
-import { createDefaultNode } from "@/lib/device-catalog";
-import type { FlowNode } from "@/lib/topology-types";
+import { createDefaultNode, deviceInfo } from "@/lib/device-catalog";
+import {
+  edgeStyleForLinkType,
+  inferLinkType,
+  toStored,
+  type FlowEdge,
+  type FlowNode,
+} from "@/lib/topology-types";
 
 const nodeTypes = { device: NodeCard };
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable) return true;
+  if (target.closest('[role="dialog"], [aria-modal="true"]')) return true;
+  return false;
+}
+
 function CanvasInner() {
+  const projectId = useEditorStore((s) => s.projectId);
   const nodes = useEditorStore((s) => s.nodes);
   const edges = useEditorStore((s) => s.edges);
   const saveState = useEditorStore((s) => s.saveState);
+  const localRevision = useEditorStore((s) => s.localRevision);
+  const interactionMode = useEditorStore((s) => s.interactionMode);
   const onNodesChange = useEditorStore((s) => s.onNodesChange);
   const onEdgesChange = useEditorStore((s) => s.onEdgesChange);
   const addNode = useEditorStore((s) => s.addNode);
   const addEdge = useEditorStore((s) => s.addEdge);
-  const removeSelected = useEditorStore((s) => s.removeSelected);
   const selectNode = useEditorStore((s) => s.selectNode);
-  const pushHistory = useEditorStore((s) => s.pushHistory);
   const save = useEditorStore((s) => s.save);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
@@ -55,21 +69,28 @@ function CanvasInner() {
     return () => window.removeEventListener("netsim:zoom", onZoom);
   }, [zoomIn, zoomOut]);
 
-  /* fitView SEKALI hanya saat LOAD dgn node tersimpan; editor kosong → viewport tetap (drop akurat) */
-  const fittedOnce = useRef(false);
-  const initialCount = useRef(nodes.length);
+  /* fitView sekali per projectId setelah node terinisialisasi */
+  const fittedProjectIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (initialCount.current > 0 && !fittedOnce.current) {
-      fittedOnce.current = true;
+    if (!projectId || nodes.length === 0) return;
+    if (fittedProjectIdRef.current === projectId) return;
+    fittedProjectIdRef.current = projectId;
+    const raf = requestAnimationFrame(() => {
       void fitView({ padding: 0.25, maxZoom: 1, duration: 0 });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [projectId, nodes.length, fitView]);
 
+  const hostnameKey = useMemo(
+    () => nodes.map((n) => n.data.hostname).join("\0"),
+    [nodes]
+  );
   const existingNames = useRef(new Set<string>());
   useEffect(() => {
-    existingNames.current = new Set(nodes.map((n) => n.data.hostname));
-  }, [nodes.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    existingNames.current = new Set(
+      hostnameKey ? hostnameKey.split("\0") : []
+    );
+  }, [hostnameKey]);
 
   /* ---------- Drag & drop dari toolbelt ---------- */
   const onDragOver = useCallback((e: React.DragEvent) => {
@@ -97,7 +118,7 @@ function CanvasInner() {
           type: node.type,
           vendor: node.vendor,
           hostname: node.properties.hostname,
-          model: "",
+          model: deviceInfo(node.type)?.model ?? "",
           interfaces: node.properties.interfaces,
         },
       } as FlowNode);
@@ -108,28 +129,45 @@ function CanvasInner() {
   /* ---------- Kabel baru ---------- */
   const onConnect = useCallback(
     (conn: Connection) => {
-      const edge: Edge = {
-        id: `edge-${Date.now().toString(36)}`,
+      const sIf = conn.sourceHandle?.replace(/^source-/, "");
+      const tIf = conn.targetHandle?.replace(/^target-/, "");
+      const linkType = inferLinkType(sIf, tIf);
+      const edge: FlowEdge = {
+        id: `edge-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         source: conn.source,
         target: conn.target,
         sourceHandle: conn.sourceHandle,
         targetHandle: conn.targetHandle,
-        style: { stroke: "#4A5468", strokeWidth: 2 },
+        label: linkType === "wireless" ? "WLAN" : linkType === "fiber" ? "FIBER" : "",
+        style: edgeStyleForLinkType(linkType),
+        data: {
+          linkType,
+          sourceInterface: sIf,
+          targetInterface: tIf,
+        },
       };
       addEdge(edge);
     },
     [addEdge]
   );
 
-  /* ---------- Auto-save (debounce 2s) ---------- */
-  const firstRender = useRef(true);
+  /* ---------- Cadangan draf & Auto-save (debounce 2s) ---------- */
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
+    if (!projectId || saveState !== "dirty") return;
+
+    try {
+      sessionStorage.setItem(
+        `netsim:draft:${projectId}`,
+        JSON.stringify({
+          savedAt: Date.now(),
+          topology: toStored(nodes, edges),
+        })
+      );
+    } catch {
+      /* sessionStorage penuh/tidak tersedia */
     }
-    if (saveState !== "dirty") return;
+
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       void save();
@@ -137,15 +175,41 @@ function CanvasInner() {
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
-  }, [nodes, edges, saveState, save]);
+  }, [projectId, localRevision, saveState, nodes, edges, save]);
 
-  /* ---------- Keyboard: undo/redo ---------- */
+  useEffect(() => {
+    if (projectId && saveState === "saved") {
+      try {
+        sessionStorage.removeItem(`netsim:draft:${projectId}`);
+      } catch {
+        /* abaikan */
+      }
+    }
+  }, [projectId, saveState]);
+
+  /* Peringatkan saat tab ditutup ketika masih ada perubahan belum tersimpan */
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const s = useEditorStore.getState();
+      if (s.saveState === "dirty" || s.saveState === "saving") {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  /* ---------- Keyboard: undo/redo hanya saat fokus di luar input/dialog ---------- */
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.isComposing || isEditableTarget(e.target)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) {
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))
+      ) {
         e.preventDefault();
         redo();
       }
@@ -153,8 +217,6 @@ function CanvasInner() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [undo, redo]);
-
-  /* ---------- Save state: ditampilkan di topbar (editor-client) ---------- */
 
   return (
     <div className="relative flex-1 min-w-0 h-full">
@@ -172,10 +234,8 @@ function CanvasInner() {
         onNodeDoubleClick={(_e, node) => selectNode(node.id)}
         nodeTypes={nodeTypes}
         deleteKeyCode={["Delete", "Backspace"]}
-        onBeforeDelete={async ({ nodes: delNodes }) => {
-          if (delNodes.length > 0) pushHistory();
-          return true;
-        }}
+        panOnDrag={interactionMode === "pan" ? true : [1, 2]}
+        selectionOnDrag={interactionMode === "select"}
         snapToGrid
         snapGrid={[16, 16]}
         defaultViewport={{ x: 0, y: 0, zoom: 0.9 }}
@@ -183,8 +243,8 @@ function CanvasInner() {
         maxZoom={2.5}
         proOptions={{ hideAttribution: true }}
         colorMode="dark"
-        onMoveEnd={(e) => {
-          const zoom = (e as unknown as { zoom?: number }).zoom ?? 1;
+        onMoveEnd={(_e, viewport) => {
+          const zoom = viewport?.zoom ?? 0.9;
           window.dispatchEvent(new CustomEvent("netsim:zoomchange", { detail: zoom }));
         }}
         className="grid-bg bg-bg"
@@ -195,7 +255,7 @@ function CanvasInner() {
           pannable
           zoomable
           nodeStrokeWidth={2}
-          nodeColor={(n: Node) => {
+          nodeColor={(n) => {
             const d = n.data as { vendor?: string };
             const colors: Record<string, string> = {
               mikrotik: "#E8734A",
@@ -209,8 +269,8 @@ function CanvasInner() {
       </ReactFlow>
 
       {/* Hint */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-[10px] text-dim bg-surface/80 backdrop-blur px-3 py-1 rounded-full border border-border-muted pointer-events-none">
-        Ctrl+Z undo · Ctrl+Y redo · Del hapus · seret dari Library untuk tambah perangkat
+      <div className="hidden sm:block absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-[10px] text-dim bg-surface/85 backdrop-blur px-3 py-1 rounded-full border border-border-muted pointer-events-none">
+        Ctrl+Z undo · Ctrl+Y redo · Del hapus · klik/seret dari Pustaka untuk tambah perangkat
       </div>
     </div>
   );

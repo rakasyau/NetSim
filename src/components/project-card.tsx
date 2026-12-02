@@ -8,9 +8,9 @@ import { Icon } from "@/components/icons";
 
 /* ---------------------------------------------------------
  * ProjectCard — kartu proyek di dashboard (CyberNet)
- * Aksi: buka editor, duplicate, hapus (soft delete), ubah status
+ * Aksi: buka editor, duplikat, hapus (soft delete), ubah status
  * ------------------------------------------------------- */
-type Project = {
+export type ProjectSummary = {
   id: string;
   name: string;
   description: string;
@@ -20,38 +20,71 @@ type Project = {
   updatedAt: string;
 };
 
-export function ProjectCard({ project }: { project: Project }) {
+export function ProjectCard({
+  project,
+  onDuplicated,
+  onDeleted,
+  onStatusUpdated,
+}: {
+  project: ProjectSummary;
+  onDuplicated?: (cloned: ProjectSummary) => void;
+  onDeleted?: (id: string) => void;
+  onStatusUpdated?: (id: string, status: string) => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   async function duplicate() {
     setBusy(true);
-    const res = await fetch(`/api/projects/${project.id}/duplicate`, { method: "POST" });
-    if (res.ok) router.refresh();
-    setBusy(false);
-    setMenuOpen(false);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/duplicate`, { method: "POST" });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { project?: ProjectSummary };
+        if (data.project && onDuplicated) {
+          onDuplicated(data.project);
+        }
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+      setMenuOpen(false);
+    }
   }
 
   async function remove() {
-    if (!confirm(`Hapus proyek "${project.name}"? (masih bisa dipulihkan selama 30 hari)`)) return;
+    if (!confirm(`Hapus proyek "${project.name}"? Proyek akan dipindahkan ke tempat sampah dan diarsipkan dari daftar.`)) {
+      return;
+    }
     setBusy(true);
-    const res = await fetch(`/api/projects/${project.id}`, { method: "DELETE" });
-    if (res.ok) router.refresh();
-    setBusy(false);
-    setMenuOpen(false);
+    try {
+      const res = await fetch(`/api/projects/${project.id}`, { method: "DELETE" });
+      if (res.ok) {
+        onDeleted?.(project.id);
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+      setMenuOpen(false);
+    }
   }
 
   async function setStatus(status: string) {
     setBusy(true);
-    await fetch(`/api/projects/${project.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    router.refresh();
-    setBusy(false);
-    setMenuOpen(false);
+    try {
+      const res = await fetch(`/api/projects/${project.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) {
+        onStatusUpdated?.(project.id, status);
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+      setMenuOpen(false);
+    }
   }
 
   const date = new Date(project.updatedAt).toLocaleDateString("id-ID", {
@@ -104,6 +137,7 @@ export function ProjectCard({ project }: { project: Project }) {
           </Link>
           <div className="relative">
             <button
+              type="button"
               onClick={() => setMenuOpen((v) => !v)}
               disabled={busy}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-dim hover:bg-high hover:text-primary cursor-pointer disabled:opacity-40"
@@ -113,25 +147,28 @@ export function ProjectCard({ project }: { project: Project }) {
             </button>
             {menuOpen && (
               <div
-                className="absolute right-0 top-8 z-20 card-dark w-[170px] p-1.5 shadow-xl"
+                className="absolute right-0 top-8 z-20 card-dark w-[176px] p-1.5 shadow-xl"
                 onMouseLeave={() => setMenuOpen(false)}
               >
                 <button
-                  onClick={() => setStatus(project.status === "completed" ? "draft" : "completed")}
+                  type="button"
+                  onClick={() => void setStatus(project.status === "completed" ? "draft" : "completed")}
                   disabled={busy}
                   className="w-full text-left text-[12px] px-3 py-2 rounded-lg hover:bg-high text-secondary hover:text-primary cursor-pointer"
                 >
                   {project.status === "completed" ? "Tandai Draft" : "Tandai Selesai"}
                 </button>
                 <button
-                  onClick={() => setStatus("shared")}
+                  type="button"
+                  onClick={() => void setStatus("shared")}
                   disabled={busy}
                   className="w-full text-left text-[12px] px-3 py-2 rounded-lg hover:bg-high text-secondary hover:text-primary cursor-pointer"
                 >
-                  Bagikan
+                  Tandai Dibagikan
                 </button>
                 <button
-                  onClick={duplicate}
+                  type="button"
+                  onClick={() => void duplicate()}
                   disabled={busy}
                   className="w-full text-left text-[12px] px-3 py-2 rounded-lg hover:bg-high text-secondary hover:text-primary cursor-pointer"
                 >
@@ -139,7 +176,8 @@ export function ProjectCard({ project }: { project: Project }) {
                 </button>
                 <div className="h-px bg-border-soft my-1" />
                 <button
-                  onClick={remove}
+                  type="button"
+                  onClick={() => void remove()}
                   disabled={busy}
                   className="w-full text-left text-[12px] px-3 py-2 rounded-lg hover:bg-red-500/10 text-danger cursor-pointer"
                 >

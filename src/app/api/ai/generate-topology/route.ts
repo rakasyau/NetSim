@@ -1,161 +1,287 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { connectDB, ActivityLog } from "@/lib/db";
-import { geminiGenerate } from "@/lib/gemini";
+import { connectDB, safeLogActivity } from "@/lib/db";
+import { geminiGenerate, GeminiError, PROMPT_SCHEMA_VERSION } from "@/lib/gemini";
 import { SYSTEM_PROMPT_GENERATE_TOPOLOGY } from "@/lib/prompts/topology";
-import { consumeDailyQuota, getCached, setCached } from "@/lib/rate-limit";
+import { consumeDailyQuota, getCached, QuotaExceededError, setCached } from "@/lib/rate-limit";
 
 /* ============================================================
  * POST /api/ai/generate-topology — Mode 1: prompt → topologi
  * Body: { prompt: string }
- * Response: { nodes, edges, error? } (format NetSim, siap render)
+ * Response: { nodes, edges, remaining, resetAt, error? }
  * ============================================================ */
 
 const VALID_TYPES = new Set([
-  "router", "switch", "server", "pc", "laptop", "ap", "firewall", "cloud", "printer",
+  "router",
+  "switch",
+  "server",
+  "pc",
+  "laptop",
+  "ap",
+  "firewall",
+  "cloud",
+  "printer",
 ]);
 const VALID_VENDORS = new Set(["mikrotik", "cisco", "linux", "generic"]);
+const VALID_LINK_TYPES = new Set(["ethernet", "fiber", "wireless"]);
+
+const bodySchema = z.object({
+  prompt: z
+    .string()
+    .trim()
+    .min(3, "Deskripsi topologi minimal 3 karakter.")
+    .max(2000, "Prompt maksimal 2000 karakter."),
+});
+
+const aiOutputSchema = z.object({
+  nodes: z.array(z.record(z.string(), z.unknown())).optional(),
+  edges: z.array(z.record(z.string(), z.unknown())).optional(),
+  error: z.string().optional(),
+});
 
 export async function POST(req: Request) {
   const session = await auth();
-  if (!session?.user) {
+  if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { prompt?: string };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Body JSON tidak valid." }, { status: 400 });
-  }
-  const prompt = body.prompt?.trim();
-  if (!prompt || prompt.length > 2000) {
-    return NextResponse.json({ error: "Prompt wajib diisi (maks 2000 karakter)." }, { status: 400 });
+  const rawBody = await req.json().catch(() => null);
+  const parsedBody = bodySchema.safeParse(rawBody);
+  if (!parsedBody.success) {
+    const firstErr = parsedBody.error.issues[0]?.message ?? "Prompt tidak valid.";
+    return NextResponse.json({ error: firstErr }, { status: 400 });
   }
 
+  const { prompt } = parsedBody.data;
   await connectDB();
 
-  // Rate limit (quota tetap dikonsumsi walau cache hit — murah)
-  let remaining: number | null = null;
+  let quota: { remaining: number; resetAt: string };
   try {
-    remaining = (await consumeDailyQuota(session.user.id)).remaining;
+    quota = await consumeDailyQuota(session.user.id);
   } catch (e) {
+    if (e instanceof QuotaExceededError) {
+      return NextResponse.json(
+        { error: e.message, code: e.code, resetAt: e.resetAt },
+        { status: 429 }
+      );
+    }
+    console.error("[ai/generate-topology] quota DB error:", e);
     return NextResponse.json(
-      { error: (e as Error).message, code: "rate_limited" },
-      { status: 429 }
+      { error: "Gagal memeriksa kuota AI. Coba lagi sebentar." },
+      { status: 503 }
     );
   }
 
   try {
-    const cached = await getCached("topology", prompt);
-    let raw: unknown;
+    const cacheScope = `${PROMPT_SCHEMA_VERSION}`;
+    const cached = await getCached("topology", cacheScope, prompt);
+    let parsedRaw: z.infer<typeof aiOutputSchema> | null = null;
+
     if (cached) {
-      raw = cached;
-    } else {
+      const check = aiOutputSchema.safeParse(cached);
+      if (check.success && Array.isArray(check.data.nodes) && check.data.nodes.length > 0 && !check.data.error) {
+        parsedRaw = check.data;
+      }
+    }
+
+    if (!parsedRaw) {
       const res = await geminiGenerate({
         mode: "topology",
         systemPrompt: SYSTEM_PROMPT_GENERATE_TOPOLOGY,
         userPrompt: prompt,
       });
-      raw = res.json;
-      await setCached("topology", prompt, raw);
+      const check = aiOutputSchema.safeParse(res.json);
+      if (!check.success) {
+        return NextResponse.json(
+          { nodes: [], edges: [], error: "Format topologi dari AI tidak sesuai skema." },
+          { status: 502 }
+        );
+      }
+      parsedRaw = check.data;
+      // Hanya simpan ke cache jika respons valid dan berisi minimal 1 node tanpa error
+      if (!parsedRaw.error && Array.isArray(parsedRaw.nodes) && parsedRaw.nodes.length > 0) {
+        await setCached("topology", cacheScope, prompt, parsedRaw);
+      }
     }
 
-    const parsed = raw as { nodes?: unknown[]; edges?: unknown[]; error?: string };
-
-    // AI menolak (di luar cakupan)
-    if (parsed?.error || !Array.isArray(parsed?.nodes)) {
+    if (parsedRaw.error || !Array.isArray(parsedRaw.nodes) || parsedRaw.nodes.length === 0) {
       return NextResponse.json(
-        { nodes: [], edges: [], error: parsed?.error ?? "Gagal mem-parse topologi." },
+        {
+          nodes: [],
+          edges: [],
+          remaining: quota.remaining,
+          resetAt: quota.resetAt,
+          error: parsedRaw.error ?? "AI tidak menghasilkan perangkat apa pun.",
+        },
         { status: 200 }
       );
     }
 
-    // Normalisasi → format NetSim
-    const nodes = normalizeNodes(parsed.nodes);
-    const edges = normalizeEdges(parsed.edges ?? [], nodes.map((n) => String(n.id)));
+    const { nodes, idMap } = normalizeNodes(parsedRaw.nodes);
+    const edges = normalizeEdges(parsedRaw.edges ?? [], idMap);
 
-    await ActivityLog.create({
+    await safeLogActivity({
       userId: session.user.id,
       projectId: null,
       action: "ai_generated_topology",
-      metadata: { nodesAdded: nodes.length, edgesAdded: edges.length, remaining },
+      metadata: { nodesAdded: nodes.length, edgesAdded: edges.length, remaining: quota.remaining },
     });
 
     return NextResponse.json({
       nodes,
       edges,
-      remaining,
-      note: parsed.error ? undefined : undefined,
+      remaining: quota.remaining,
+      resetAt: quota.resetAt,
     });
   } catch (e) {
-    const status = (e as { status?: number }).status ?? 502;
-    return NextResponse.json({ error: (e as Error).message }, { status });
+    if (e instanceof GeminiError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
+    console.error("[ai/generate-topology] error:", e);
+    return NextResponse.json(
+      { error: "Gagal memproses generasi topologi AI." },
+      { status: 502 }
+    );
   }
 }
 
 /* ---------- Normalisasi ---------- */
 type AiNode = {
-  id?: string;
-  type?: string;
-  vendor?: string;
-  hostname?: string;
-  position?: { x?: number; y?: number };
-  interfaces?: { name?: string; ip?: string; vlan?: number | null }[];
+  id?: unknown;
+  type?: unknown;
+  vendor?: unknown;
+  hostname?: unknown;
+  position?: { x?: unknown; y?: unknown };
+  interfaces?: { name?: unknown; ip?: unknown; vlan?: unknown; description?: unknown }[];
 };
 
-function normalizeNodes(raw: unknown[]): Record<string, unknown>[] {
+function sanitizeSlug(raw: string, prefix: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  const full = cleaned.startsWith(prefix) ? cleaned : `${prefix}${cleaned || "item"}`;
+  return full.slice(0, 56);
+}
+
+function normalizeNodes(raw: unknown[]): {
+  nodes: Record<string, unknown>[];
+  idMap: Map<string, string>;
+} {
   const nodes: Record<string, unknown>[] = [];
+  const idMap = new Map<string, string>();
+  const usedIds = new Set<string>();
+
   for (const r of raw.slice(0, 40)) {
     const n = r as AiNode;
-    if (!n || !VALID_TYPES.has(n.type ?? "")) continue;
+    const type = typeof n?.type === "string" ? n.type : "";
+    if (!n || !VALID_TYPES.has(type)) continue;
+
+    const rawId = typeof n.id === "string" && n.id.trim() ? n.id.trim() : `ai-${nodes.length + 1}`;
+    const baseId = sanitizeSlug(rawId, "node-");
+    let finalId = baseId;
+    let suffix = 2;
+    while (usedIds.has(finalId)) {
+      finalId = `${baseId.slice(0, 50)}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(finalId);
+    idMap.set(rawId, finalId);
+
+    const usedIfNames = new Set<string>();
     const interfaces = (Array.isArray(n.interfaces) ? n.interfaces : [])
       .slice(0, 12)
-      .map((i) => ({
-        name: String(i.name ?? "eth0").slice(0, 30),
-        ip: String(i.ip ?? "").slice(0, 40),
-        vlan: typeof i.vlan === "number" ? i.vlan : null,
-      }));
-    const id = `node-${(n.id ?? `ai-${Math.random().toString(36).slice(2, 8)}`).replace(/[^a-zA-Z0-9-]/g, "-")}`;
+      .map((i, idx) => {
+        const baseIf = String(i?.name ?? `eth${idx}`).trim().slice(0, 26) || `eth${idx}`;
+        let ifName = baseIf;
+        let ifIdx = 2;
+        while (usedIfNames.has(ifName)) {
+          ifName = `${baseIf.slice(0, 22)}-${ifIdx}`;
+          ifIdx += 1;
+        }
+        usedIfNames.add(ifName);
+        return {
+          name: ifName,
+          ip: String(i?.ip ?? "").trim().slice(0, 40),
+          vlan: typeof i?.vlan === "number" && Number.isInteger(i.vlan) && i.vlan >= 1 && i.vlan <= 4094 ? i.vlan : null,
+          description: String(i?.description ?? "").trim().slice(0, 200),
+        };
+      });
+
+    const vendor =
+      typeof n.vendor === "string" && VALID_VENDORS.has(n.vendor)
+        ? n.vendor
+        : inferVendor(type);
+
     nodes.push({
-      id,
-      type: n.type,
-      vendor: VALID_VENDORS.has(n.vendor ?? "") ? n.vendor : inferVendor(n.type ?? ""),
+      id: finalId,
+      type,
+      vendor,
       position: {
-        x: typeof n.position?.x === "number" ? Math.round(n.position.x) : 100,
-        y: typeof n.position?.y === "number" ? Math.round(n.position.y) : 100,
+        x: typeof n.position?.x === "number" && Number.isFinite(n.position.x) ? Math.round(n.position.x) : 100 + (nodes.length % 4) * 240,
+        y: typeof n.position?.y === "number" && Number.isFinite(n.position.y) ? Math.round(n.position.y) : 100 + Math.floor(nodes.length / 4) * 200,
       },
       properties: {
-        hostname: String(n.hostname ?? `Node-${nodes.length + 1}`).slice(0, 60),
+        hostname: String(n.hostname ?? `Node-${nodes.length + 1}`).trim().slice(0, 60) || `Node-${nodes.length + 1}`,
         interfaces,
       },
     });
   }
-  return nodes;
+
+  return { nodes, idMap };
 }
 
 function inferVendor(type: string): string {
+  if (type === "router" || type === "firewall") return "mikrotik";
+  if (type === "switch") return "cisco";
   if (type === "server") return "linux";
-  if (type === "pc" || type === "laptop") return "generic";
   return "generic";
 }
 
-function normalizeEdges(raw: unknown[], validIds: string[]): Record<string, unknown>[] {
+function normalizeEdges(
+  raw: unknown[],
+  idMap: Map<string, string>
+): Record<string, unknown>[] {
   const edges: Record<string, unknown>[] = [];
+  const usedEdgeIds = new Set<string>();
+
   for (const r of raw.slice(0, 80)) {
-    const e = r as { id?: string; source?: string; target?: string; sourceInterface?: string; targetInterface?: string };
-    if (!e) continue;
-    const source = `node-${e.source}`;
-    const target = `node-${e.target}`;
-    if (!validIds.includes(source) || !validIds.includes(target)) continue;
+    const e = r as {
+      id?: unknown;
+      source?: unknown;
+      target?: unknown;
+      sourceInterface?: unknown;
+      targetInterface?: unknown;
+      linkType?: unknown;
+    };
+    if (!e || typeof e.source !== "string" || typeof e.target !== "string") continue;
+
+    const source = idMap.get(e.source.trim());
+    const target = idMap.get(e.target.trim());
+    if (!source || !target) continue;
+
+    const rawEdgeId = typeof e.id === "string" && e.id.trim() ? e.id.trim() : `${edges.length + 1}`;
+    const baseEdgeId = sanitizeSlug(rawEdgeId, "edge-");
+    let finalEdgeId = baseEdgeId;
+    let suffix = 2;
+    while (usedEdgeIds.has(finalEdgeId)) {
+      finalEdgeId = `${baseEdgeId.slice(0, 50)}-${suffix}`;
+      suffix += 1;
+    }
+    usedEdgeIds.add(finalEdgeId);
+
+    const linkType =
+      typeof e.linkType === "string" && VALID_LINK_TYPES.has(e.linkType)
+        ? e.linkType
+        : "ethernet";
+
     edges.push({
-      id: `edge-${(e.id ?? Math.random().toString(36).slice(2, 8)).replace(/[^a-zA-Z0-9-]/g, "-")}`,
+      id: finalEdgeId,
       source,
       target,
-      sourceInterface: String(e.sourceInterface ?? "").slice(0, 30),
-      targetInterface: String(e.targetInterface ?? "").slice(0, 30),
-      linkType: "ethernet",
+      sourceInterface: String(e.sourceInterface ?? "").trim().slice(0, 30),
+      targetInterface: String(e.targetInterface ?? "").trim().slice(0, 30),
+      linkType,
     });
   }
+
   return edges;
 }

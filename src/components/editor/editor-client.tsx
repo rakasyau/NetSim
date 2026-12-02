@@ -1,65 +1,88 @@
 "use client";
 
 /* ---------------------------------------------------------
- * EditorClient — layout editor CyberNet (mockup):
- * topbar + mini rail + toolbar editor + canvas + panel kanan.
+ * EditorClient — layout editor CyberNet:
+ * topbar + mini rail + toolbar editor + canvas + panel kanan
+ * responsif, ekspor PNG full-bounds, ZIP terverifikasi,
+ * flush autosave saat navigasi, dan kontrol aksesibel.
  * ------------------------------------------------------- */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { getNodesBounds, getViewportForBounds } from "@xyflow/react";
 import { toPng } from "html-to-image";
 import { Toolbelt } from "@/components/editor/toolbelt";
 import { TopologyCanvas } from "@/components/editor/topology-canvas";
 import { PropertyPanel } from "@/components/editor/property-panel";
 import { ConfigEditor } from "@/components/editor/config-editor";
-import { AiPanel } from "@/components/editor/ai-panel";
-import { useEditorStore } from "@/components/editor/editor-store";
+import { AiPanel, type ChatMsg } from "@/components/editor/ai-panel";
+import { useEditorStore, type StoredNodeConfig } from "@/components/editor/editor-store";
 import { toFlow, toStored, type FlowEdge, type FlowNode } from "@/lib/topology-types";
 import { Icon } from "@/components/icons";
 
 type ProjectData = {
   id: string;
   name: string;
+  topologyRevision?: number;
   topology?: { nodes?: unknown[]; edges?: unknown[] } | null;
+  configs?: StoredNodeConfig[];
+  initialChatHistory?: ChatMsg[];
 };
 
 export function EditorClient({ project }: { project: ProjectData }) {
+  const router = useRouter();
   const init = useEditorStore((s) => s.init);
   const saveState = useEditorStore((s) => s.saveState);
+  const saveError = useEditorStore((s) => s.error);
+  const conflictDetected = useEditorStore((s) => s.conflictDetected);
+  const interactionMode = useEditorStore((s) => s.interactionMode);
+  const setInteractionMode = useEditorStore((s) => s.setInteractionMode);
+  const save = useEditorStore((s) => s.save);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
+
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [placeholderNotice, setPlaceholderNotice] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMode, setAiMode] = useState<"chat" | "topology" | "config">("chat");
+  const [helpOpen, setHelpOpen] = useState(false);
   const [rightTab, setRightTab] = useState<"props" | "config">("props");
-  const [zoomPct, setZoomPct] = useState(100);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [zoomPct, setZoomPct] = useState(90);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const nodesStore = useEditorStore((s) => s.nodes);
-  const edgesStore = useEditorStore((s) => s.edges);
 
   const openAi = (mode: "chat" | "topology" | "config") => {
     setAiMode(mode);
     setAiOpen(true);
   };
 
-  // Load topology sekali saat mount
-  const initialized = useRef(false);
+  // Inisialisasi ulang setiap kali project.id berubah
+  const initializedProjectId = useRef<string | null>(null);
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
+    if (initializedProjectId.current === project.id) return;
+    initializedProjectId.current = project.id;
     const { nodes, edges } = toFlow(project.topology as Parameters<typeof toFlow>[0]);
-    init(project.id, nodes as FlowNode[], edges as FlowEdge[]);
+    init(project.id, nodes as FlowNode[], edges as FlowEdge[], {
+      serverRevision: project.topologyRevision ?? 0,
+      configs: project.configs ?? [],
+    });
   }, [init, project]);
 
   // Zoom % dari React Flow (TopologyCanvas dispatch event)
   useEffect(() => {
     const onZoom = (e: Event) => {
       const detail = (e as CustomEvent<number>).detail;
-      if (typeof detail === "number") setZoomPct(Math.round(detail * 100));
+      if (typeof detail === "number" && Number.isFinite(detail)) {
+        setZoomPct(Math.round(detail * 100));
+      }
     };
     const onZoomBtn = (e: Event) => {
       const delta = (e as CustomEvent<number>).detail;
-      if (typeof delta === "number") setZoomPct((z) => Math.max(20, Math.min(400, z + delta)));
+      if (typeof delta === "number") {
+        setZoomPct((z) => Math.max(20, Math.min(250, z + delta)));
+      }
     };
     window.addEventListener("netsim:zoomchange", onZoom);
     window.addEventListener("netsim:zoom", onZoomBtn);
@@ -69,18 +92,50 @@ export function EditorClient({ project }: { project: ProjectData }) {
     };
   }, []);
 
+  async function navigateSafely(href: string) {
+    const s = useEditorStore.getState();
+    if (s.saveState === "dirty" || s.saveState === "saving") {
+      const ok = await s.save();
+      if (!ok) {
+        const proceed = confirm(
+          "Perubahan terbaru belum tersimpan. Tetap tinggalkan halaman editor?"
+        );
+        if (!proceed) return;
+      }
+    }
+    router.push(href);
+  }
+
   async function exportPng() {
-    const el = canvasRef.current?.querySelector(".react-flow") as HTMLElement | null;
-    if (!el) return;
+    const viewportEl = canvasRef.current?.querySelector(".react-flow__viewport") as HTMLElement | null;
+    if (!viewportEl) return;
+    const currentNodes = useEditorStore.getState().nodes;
+    if (currentNodes.length === 0) {
+      setExportError("Kanvas masih kosong — tambahkan perangkat sebelum ekspor PNG.");
+      setExportOpen(false);
+      return;
+    }
+
     setExporting(true);
     setExportOpen(false);
+    setExportError(null);
+
     try {
-      const dataUrl = await toPng(el, {
+      const bounds = getNodesBounds(currentNodes);
+      const imageWidth = Math.max(960, Math.ceil(bounds.width + 180));
+      const imageHeight = Math.max(600, Math.ceil(bounds.height + 180));
+      const vp = getViewportForBounds(bounds, imageWidth, imageHeight, 0.35, 1.5, 0.15);
+
+      const dataUrl = await toPng(viewportEl, {
         backgroundColor: "#0B0E11",
+        width: imageWidth,
+        height: imageHeight,
         pixelRatio: 2,
-        filter: (node) =>
-          !node.classList?.contains("react-flow__minimap") &&
-          !node.classList?.contains("react-flow__controls"),
+        style: {
+          width: `${imageWidth}px`,
+          height: `${imageHeight}px`,
+          transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
+        },
       });
       const a = document.createElement("a");
       a.href = dataUrl;
@@ -88,6 +143,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
       a.click();
     } catch (e) {
       console.error("Export PNG gagal:", e);
+      setExportError("Gagal mengekspor gambar PNG. Silakan coba lagi.");
     } finally {
       setExporting(false);
     }
@@ -95,9 +151,22 @@ export function EditorClient({ project }: { project: ProjectData }) {
 
   function exportJson() {
     setExportOpen(false);
-    const stored = toStored(nodesStore as FlowNode[], edgesStore as FlowEdge[]);
+    setExportError(null);
+    const s = useEditorStore.getState();
+    const stored = toStored(s.nodes as FlowNode[], s.edges as FlowEdge[]);
     const blob = new Blob(
-      [JSON.stringify({ name: project.name, exportedAt: new Date().toISOString(), topology: stored }, null, 2)],
+      [
+        JSON.stringify(
+          {
+            name: project.name,
+            exportedAt: new Date().toISOString(),
+            topologyRevision: s.serverRevision,
+            topology: stored,
+          },
+          null,
+          2
+        ),
+      ],
       { type: "application/json" }
     );
     const a = document.createElement("a");
@@ -107,12 +176,38 @@ export function EditorClient({ project }: { project: ProjectData }) {
     URL.revokeObjectURL(a.href);
   }
 
-  async function exportZip() {
+  async function exportZip(allowPlaceholders = false) {
     setExporting(true);
     setExportOpen(false);
+    setExportError(null);
+    setPlaceholderNotice(null);
+
     try {
-      const res = await fetch(`/api/projects/${project.id}/export`);
-      if (!res.ok) throw new Error("Gagal export ZIP");
+      const s = useEditorStore.getState();
+      if (s.saveState === "dirty" || s.saveState === "saving") {
+        const savedOk = await s.save();
+        if (!savedOk) {
+          throw new Error("Gagal menyinkronkan topologi sebelum ekspor ZIP.");
+        }
+      }
+
+      const qs = allowPlaceholders ? "?allowPlaceholders=1" : "";
+      const res = await fetch(`/api/projects/${project.id}/export${qs}`);
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        if (res.status === 422 && data.code === "unresolved_placeholders") {
+          setPlaceholderNotice(
+            data.error ??
+              "Masih ada placeholder kredensial wajib yang belum diganti di script config."
+          );
+          return;
+        }
+        throw new Error(data.error ?? "Gagal mengekspor arsip ZIP.");
+      }
+
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -121,6 +216,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
       URL.revokeObjectURL(a.href);
     } catch (e) {
       console.error("Export ZIP gagal:", e);
+      setExportError(e instanceof Error ? e.message : "Gagal mengekspor arsip ZIP.");
     } finally {
       setExporting(false);
     }
@@ -129,104 +225,203 @@ export function EditorClient({ project }: { project: ProjectData }) {
   return (
     <div className="h-screen flex flex-col bg-bg text-primary overflow-hidden">
       {/* ---------- TopAppBar ---------- */}
-      <header className="h-16 shrink-0 bg-container border-b border-border-muted flex items-center justify-between px-6 relative z-30">
-        <div className="flex items-center gap-5">
-          <Link href="/dashboard" className="flex items-center gap-2.5 no-underline">
+      <header className="h-16 shrink-0 bg-container border-b border-border-muted flex items-center justify-between px-3 sm:px-6 relative z-30 gap-2">
+        <div className="flex items-center gap-3 sm:gap-5 min-w-0">
+          <Link
+            href="/dashboard"
+            onClick={(e) => {
+              e.preventDefault();
+              void navigateSafely("/dashboard");
+            }}
+            className="flex items-center gap-2 no-underline shrink-0"
+          >
             <span className="text-neon">
               <Icon name="lan" size={24} />
             </span>
-            <span className="text-[20px] font-black text-neon leading-none">NetSim</span>
+            <span className="text-[18px] sm:text-[20px] font-black text-neon leading-none">
+              NetSim
+            </span>
           </Link>
-          <div className="w-px h-5 bg-border-muted" />
-          <div>
-            <div className="text-[14px] font-semibold text-primary leading-tight truncate max-w-[260px]">
+          <div className="w-px h-5 bg-border-muted hidden sm:block" />
+          <div className="min-w-0">
+            <div className="text-[13px] sm:text-[14px] font-semibold text-primary leading-tight truncate max-w-[140px] sm:max-w-[260px]">
               {project.name}
             </div>
             <div className="text-[11px] text-secondary flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-neon animate-pulse" />
-              Topology Builder
+              Editor Topologi
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Save state pill */}
+          {saveState === "dirty" && (
+            <button
+              type="button"
+              onClick={() => void save()}
+              className="text-[11px] text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/25 cursor-pointer hover:border-amber-400"
+              title="Klik untuk simpan sekarang"
+            >
+              Belum tersimpan
+            </button>
+          )}
           {saveState === "saving" && (
             <span className="text-[11px] text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
               Menyimpan...
             </span>
           )}
           {saveState === "saved" && (
-            <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20 flex items-center gap-1">
-              <Icon name="check" size={12} /> Tersimpan otomatis
+            <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20 hidden sm:flex items-center gap-1">
+              <Icon name="check" size={12} /> Tersimpan
             </span>
           )}
           {saveState === "error" && (
-            <span className="text-[11px] text-red-400 bg-red-500/10 px-2.5 py-1 rounded-full border border-red-500/20">
-              ⚠ Gagal menyimpan
-            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void save({ forceOverwrite: conflictDetected })}
+                title={saveError ?? "Gagal menyimpan — klik untuk coba lagi"}
+                className="text-[11px] text-red-300 bg-red-500/15 px-2.5 py-1 rounded-full border border-red-500/30 cursor-pointer hover:bg-red-500/25"
+              >
+                {conflictDetected ? "Konflik · Timpa Lokal" : "Gagal · Coba Lagi"}
+              </button>
+            </div>
           )}
 
-          {/* Export dropdown */}
-          <div className="relative hidden md:block">
+          {/* Export dropdown (tersedia di semua lebar layar) */}
+          <div className="relative">
             <button
+              type="button"
               onClick={() => setExportOpen((v) => !v)}
               disabled={exporting}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-surface-2 border border-border-muted text-[12px] text-primary hover:border-neon transition-colors cursor-pointer disabled:opacity-50"
+              aria-expanded={exportOpen}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-surface-2 border border-border-muted text-[12px] text-primary hover:border-neon transition-colors cursor-pointer disabled:opacity-50"
             >
               <Icon name="download" size={15} />
-              {exporting ? "Mengekspor..." : "Export"}
+              <span className="hidden sm:inline">{exporting ? "Mengekspor..." : "Ekspor"}</span>
               <Icon name={exportOpen ? "expandL" : "chevR"} size={12} className="text-dim" />
             </button>
             {exportOpen && (
-              <div className="absolute right-0 top-full mt-1.5 z-40 card-dark w-[200px] p-1.5 shadow-xl">
+              <div className="absolute right-0 top-full mt-1.5 z-40 card-dark w-[210px] p-1.5 shadow-xl">
                 <button
+                  type="button"
                   onClick={() => void exportPng()}
                   className="w-full flex items-center gap-2.5 text-left text-[12.5px] px-3 py-2 rounded-lg hover:bg-high text-primary cursor-pointer"
                 >
                   <Icon name="image" size={15} className="text-secondary" />
-                  Export PNG (topologi)
+                  Ekspor PNG (utuh)
                 </button>
                 <button
-                  onClick={() => void exportZip()}
+                  type="button"
+                  onClick={() => void exportZip(false)}
                   className="w-full flex items-center gap-2.5 text-left text-[12.5px] px-3 py-2 rounded-lg hover:bg-high text-primary cursor-pointer"
                 >
                   <Icon name="folder" size={15} className="text-secondary" />
-                  Export ZIP (config)
+                  Ekspor ZIP (config)
                 </button>
                 <button
+                  type="button"
                   onClick={exportJson}
                   className="w-full flex items-center gap-2.5 text-left text-[12.5px] px-3 py-2 rounded-lg hover:bg-high text-primary cursor-pointer"
                 >
                   <Icon name="dns" size={15} className="text-secondary" />
-                  Export JSON (topologi)
+                  Ekspor JSON (topologi)
                 </button>
               </div>
             )}
           </div>
+
           <button
-            title="Bantuan"
+            type="button"
+            onClick={() => setMobilePanelOpen((v) => !v)}
+            className="lg:hidden px-2.5 py-1.5 rounded-lg bg-surface-2 border border-border-muted text-[12px] text-primary hover:border-neon cursor-pointer"
+          >
+            {mobilePanelOpen ? "Tutup Panel" : "Properti"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            title="Panduan & Pintasan"
+            aria-label="Panduan dan pintasan keyboard"
             className="w-8 h-8 flex items-center justify-center rounded-full text-secondary hover:text-neon hover:bg-high transition-colors cursor-pointer"
           >
             <Icon name="help" size={19} />
           </button>
-          <button
-            title="Notifikasi"
-            className="w-8 h-8 flex items-center justify-center rounded-full text-secondary hover:text-neon hover:bg-high transition-colors cursor-pointer"
-          >
-            <Icon name="bell" size={19} />
-          </button>
-          <div className="w-8 h-8 rounded-full bg-surface-2 border border-border-muted flex items-center justify-center text-[12px] font-bold text-neon cursor-pointer">
-            {project.name.charAt(0).toUpperCase()}
-          </div>
         </div>
       </header>
 
-      <div className="flex-1 flex min-h-0">
-        {/* ---------- Mini rail (w-16) ---------- */}
-        <aside className="w-16 bg-surface border-r border-border-muted flex flex-col items-center py-4 gap-5 z-10 shrink-0">
+      {exportError && (
+        <div
+          role="alert"
+          className="bg-red-500/10 border-b border-red-500/30 px-4 py-2 text-[12px] text-red-300 flex items-center justify-between gap-3"
+        >
+          <span>{exportError}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void exportZip(false)}
+              className="underline hover:text-white cursor-pointer"
+            >
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={() => setExportError(null)}
+              className="text-secondary hover:text-white cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
+
+      {placeholderNotice && (
+        <div
+          role="alert"
+          className="bg-amber-500/10 border-b border-amber-500/30 px-4 py-2 text-[12px] text-amber-300 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>{placeholderNotice}</span>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setRightTab("config");
+                setMobilePanelOpen(true);
+                setPlaceholderNotice(null);
+              }}
+              className="underline hover:text-white cursor-pointer"
+            >
+              Buka Config Editor
+            </button>
+            <button
+              type="button"
+              onClick={() => void exportZip(true)}
+              className="underline hover:text-white cursor-pointer"
+            >
+              Ekspor Draf Saja
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlaceholderNotice(null)}
+              className="text-secondary hover:text-white cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 flex min-h-0 relative">
+        {/* ---------- Mini rail (w-12 sm:w-16) ---------- */}
+        <aside className="w-12 sm:w-16 bg-surface border-r border-border-muted flex flex-col items-center py-4 gap-5 z-10 shrink-0">
           <Link
             href="/dashboard"
+            onClick={(e) => {
+              e.preventDefault();
+              void navigateSafely("/dashboard");
+            }}
             title="Dashboard"
             className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors no-underline"
           >
@@ -234,6 +429,10 @@ export function EditorClient({ project }: { project: ProjectData }) {
           </Link>
           <Link
             href="/dashboard/projects"
+            onClick={(e) => {
+              e.preventDefault();
+              void navigateSafely("/dashboard/projects");
+            }}
             title="Proyek Saya"
             className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors no-underline"
           >
@@ -246,8 +445,10 @@ export function EditorClient({ project }: { project: ProjectData }) {
             <Icon name="schema" size={20} />
           </span>
           <button
+            type="button"
             onClick={() => openAi("chat")}
-            title="AI Assistant"
+            title="Asisten AI"
+            aria-label="Buka Asisten AI"
             className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors cursor-pointer"
           >
             <Icon name="smartToy" size={20} />
@@ -255,6 +456,10 @@ export function EditorClient({ project }: { project: ProjectData }) {
           <div className="mt-auto">
             <Link
               href="/dashboard/settings"
+              onClick={(e) => {
+                e.preventDefault();
+                void navigateSafely("/dashboard/settings");
+              }}
               title="Pengaturan"
               className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors no-underline"
             >
@@ -266,22 +471,37 @@ export function EditorClient({ project }: { project: ProjectData }) {
         {/* ---------- Main workspace ---------- */}
         <main className="flex-1 flex flex-col min-w-0 relative">
           {/* Editor Toolbar */}
-          <div className="h-12 bg-surface border-b border-border-muted flex items-center justify-between px-3 z-10 shrink-0 shadow-sm">
-            <div className="flex items-center gap-1">
+          <div className="h-12 bg-surface border-b border-border-muted flex items-center justify-between px-2 sm:px-3 z-10 shrink-0 shadow-sm gap-2 overflow-x-auto">
+            <div className="flex items-center gap-1 shrink-0">
               <button
-                title="Pilih"
-                className="p-1.5 text-neon bg-surface-2 rounded transition-colors cursor-pointer"
+                type="button"
+                title="Mode Pilih"
+                aria-pressed={interactionMode === "select"}
+                onClick={() => setInteractionMode("select")}
+                className={`p-1.5 rounded transition-colors cursor-pointer ${
+                  interactionMode === "select"
+                    ? "text-neon bg-surface-2"
+                    : "text-secondary hover:text-neon hover:bg-surface-2"
+                }`}
               >
                 <Icon name="cursor" size={16} />
               </button>
               <button
-                title="Geser"
-                className="p-1.5 text-secondary hover:text-neon hover:bg-surface-2 rounded transition-colors cursor-pointer"
+                type="button"
+                title="Mode Geser Kanvas"
+                aria-pressed={interactionMode === "pan"}
+                onClick={() => setInteractionMode("pan")}
+                className={`p-1.5 rounded transition-colors cursor-pointer ${
+                  interactionMode === "pan"
+                    ? "text-neon bg-surface-2"
+                    : "text-secondary hover:text-neon hover:bg-surface-2"
+                }`}
               >
                 <Icon name="pan" size={16} />
               </button>
-              <div className="w-px h-4 bg-border-muted mx-2" />
+              <div className="w-px h-4 bg-border-muted mx-1 sm:mx-2" />
               <button
+                type="button"
                 title="Perkecil"
                 onClick={() => window.dispatchEvent(new CustomEvent("netsim:zoom", { detail: -10 }))}
                 className="p-1.5 text-secondary hover:text-neon hover:bg-surface-2 rounded transition-colors cursor-pointer"
@@ -292,14 +512,16 @@ export function EditorClient({ project }: { project: ProjectData }) {
                 {zoomPct}%
               </span>
               <button
+                type="button"
                 title="Perbesar"
                 onClick={() => window.dispatchEvent(new CustomEvent("netsim:zoom", { detail: 10 }))}
                 className="p-1.5 text-secondary hover:text-neon hover:bg-surface-2 rounded transition-colors cursor-pointer"
               >
                 <Icon name="zoomIn" size={16} />
               </button>
-              <div className="w-px h-4 bg-border-muted mx-2" />
+              <div className="w-px h-4 bg-border-muted mx-1 sm:mx-2" />
               <button
+                type="button"
                 title="Urungkan (Ctrl+Z)"
                 onClick={() => undo()}
                 className="p-1.5 text-secondary hover:text-neon hover:bg-surface-2 rounded transition-colors cursor-pointer"
@@ -307,6 +529,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
                 <Icon name="undo" size={16} />
               </button>
               <button
+                type="button"
                 title="Ulangi (Ctrl+Y)"
                 onClick={() => redo()}
                 className="p-1.5 text-secondary hover:text-neon hover:bg-surface-2 rounded transition-colors cursor-pointer"
@@ -316,11 +539,13 @@ export function EditorClient({ project }: { project: ProjectData }) {
             </div>
 
             <button
+              type="button"
               onClick={() => openAi("config")}
-              className="flex items-center gap-2 bg-surface-2 border border-neon text-neon px-3.5 py-1.5 rounded-lg text-[13px] font-semibold hover:bg-neon hover:text-on-neon transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 bg-surface-2 border border-neon text-neon px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[12px] sm:text-[13px] font-semibold hover:bg-neon hover:text-on-neon transition-colors cursor-pointer shrink-0"
             >
               <Icon name="sparkle" size={15} />
-              Generate dengan AI
+              <span className="hidden sm:inline">Buat Config dengan AI</span>
+              <span className="sm:hidden">AI Config</span>
             </button>
           </div>
 
@@ -334,11 +559,16 @@ export function EditorClient({ project }: { project: ProjectData }) {
           </div>
         </main>
 
-        {/* ---------- Properties/Config panel (kanan) ---------- */}
-        <aside className="w-[340px] shrink-0 bg-surface border-l border-border-muted flex flex-col z-20 shadow-[-4px_0_15px_rgba(0,0,0,0.2)]">
+        {/* ---------- Properties/Config panel (kanan, responsif) ---------- */}
+        <aside
+          className={`${
+            mobilePanelOpen ? "flex fixed inset-y-16 right-0 w-full max-w-[340px]" : "hidden"
+          } lg:flex lg:static lg:w-[340px] shrink-0 bg-surface border-l border-border-muted flex-col z-20 shadow-[-4px_0_15px_rgba(0,0,0,0.25)]`}
+        >
           <div className="h-12 border-b border-border-muted flex items-center justify-between px-4 flex-shrink-0">
             <div className="flex items-center gap-1 bg-surface-2 border border-border-muted rounded-lg p-0.5">
               <button
+                type="button"
                 onClick={() => setRightTab("props")}
                 className={`px-3 py-1 rounded-md text-[12.5px] font-semibold cursor-pointer transition-colors ${
                   rightTab === "props"
@@ -349,6 +579,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
                 Properti
               </button>
               <button
+                type="button"
                 onClick={() => setRightTab("config")}
                 className={`px-3 py-1 rounded-md text-[12.5px] font-semibold cursor-pointer transition-colors flex items-center gap-1.5 ${
                   rightTab === "config"
@@ -361,8 +592,9 @@ export function EditorClient({ project }: { project: ProjectData }) {
               </button>
             </div>
             <button
+              type="button"
               onClick={() => openAi("chat")}
-              title="Buka AI Assistant"
+              title="Buka Asisten AI"
               className="text-secondary hover:text-neon transition-colors cursor-pointer"
             >
               <Icon name="smartToy" size={20} />
@@ -376,14 +608,59 @@ export function EditorClient({ project }: { project: ProjectData }) {
         </aside>
       </div>
 
-      {/* ---------- AI Assistant overlay (mockup preview) ---------- */}
+      {/* ---------- AI Assistant overlay ---------- */}
       {aiOpen && (
         <AiPanel
           projectId={project.id}
           projectName={project.name}
           initialMode={aiMode}
+          initialChatHistory={project.initialChatHistory}
           onClose={() => setAiOpen(false)}
         />
+      )}
+
+      {/* ---------- Help modal ---------- */}
+      {helpOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setHelpOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="help-dialog-title"
+            className="card-dark w-full max-w-[440px] p-6 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="help-dialog-title" className="text-[17px] font-semibold text-primary">
+                Panduan Editor NetSim
+              </h2>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="text-secondary hover:text-primary cursor-pointer"
+                aria-label="Tutup bantuan"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <ul className="text-[13px] text-secondary space-y-2 leading-relaxed">
+              <li>• Seret atau klik perangkat di panel <strong>Pustaka</strong> untuk menambah ke kanvas.</li>
+              <li>• Tarik port kanan ke port kiri perangkat lain untuk menyambungkan kabel.</li>
+              <li>• <code className="font-mono text-primary">Ctrl+Z</code> / <code className="font-mono text-primary">Ctrl+Y</code> untuk Undo &amp; Redo kanvas.</li>
+              <li>• <code className="font-mono text-primary">Del</code> / <code className="font-mono text-primary">Backspace</code> untuk menghapus node/kabel terpilih.</li>
+              <li>• <code className="font-mono text-primary">Ctrl+Enter</code> di Config Editor untuk menyimpan script CLI perangkat.</li>
+            </ul>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(false)}
+              className="btn-accent w-full"
+            >
+              Mengerti
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

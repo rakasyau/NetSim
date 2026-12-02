@@ -5,11 +5,12 @@ import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Suspense } from "react";
+import { sanitizeCallbackUrl } from "@/lib/url-safety";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") ?? "/dashboard";
+  const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"), "/dashboard");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,20 +22,24 @@ function LoginForm() {
     setError(null);
     setLoading(true);
 
-    const res = await signIn("credentials", {
-      email,
-      password,
-      redirect: false,
-    });
+    try {
+      const res = await signIn("credentials", {
+        email,
+        password,
+        redirect: false,
+      });
 
-    setLoading(false);
-
-    if (res?.error) {
-      setError("Email atau password salah.");
-      return;
+      if (res?.error) {
+        setError("Email atau password salah.");
+        return;
+      }
+      router.push(callbackUrl);
+      router.refresh();
+    } catch {
+      setError("Gagal terhubung ke server autentikasi.");
+    } finally {
+      setLoading(false);
     }
-    router.push(callbackUrl);
-    router.refresh();
   }
 
   return (
@@ -47,19 +52,24 @@ function LoginForm() {
       </p>
 
       {error && (
-        <div className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5">
+        <div
+          role="alert"
+          className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5"
+        >
           {error}
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="login-email" className="block label-caps text-secondary mb-1.5">
             Email
           </label>
           <input
+            id="login-email"
             type="email"
             required
+            autoComplete="email"
             className="input-dark"
             placeholder="nama@email.com"
             value={email}
@@ -68,12 +78,14 @@ function LoginForm() {
         </div>
 
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="login-password" className="block label-caps text-secondary mb-1.5">
             Password
           </label>
           <input
+            id="login-password"
             type="password"
             required
+            autoComplete="current-password"
             className="input-dark"
             placeholder="••••••••"
             value={password}

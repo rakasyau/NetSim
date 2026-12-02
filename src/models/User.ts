@@ -21,9 +21,9 @@ const UserSchema = new Schema(
     },
     passwordHash: {
       type: String,
-      required: function () {
+      required: function (this: { authProvider?: string }) {
         // tidak wajib jika user login via OAuth (Google)
-        return (this as any).authProvider === 'credentials';
+        return this.authProvider === 'credentials';
       },
       select: false, // tidak ikut ter-query kecuali diminta eksplisit
     },
@@ -66,7 +66,7 @@ const UserSchema = new Schema(
 UserSchema.index({ email: 1 }, { unique: true });
 
 // Hash password sebelum disimpan
-UserSchema.pre('save', async function () {
+UserSchema.pre('save', async function (this: mongoose.Document & { passwordHash?: string | null }) {
   if (this.isModified('passwordHash') && this.passwordHash) {
     const salt = await bcrypt.genSalt(10);
     this.passwordHash = await bcrypt.hash(this.passwordHash, salt);
@@ -74,7 +74,10 @@ UserSchema.pre('save', async function () {
 });
 
 // Method bantu untuk verifikasi login
-UserSchema.methods.comparePassword = async function (plainPassword: string) {
+UserSchema.methods.comparePassword = async function (
+  this: { passwordHash?: string | null },
+  plainPassword: string
+) {
   if (!this.passwordHash) return false;
   return bcrypt.compare(plainPassword, this.passwordHash);
 };

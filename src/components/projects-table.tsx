@@ -6,19 +6,27 @@ import { useRouter } from "next/navigation";
 import { Icon } from "@/components/icons";
 
 /* ============================================================
- * ProjectsTable — tabel My Projects CyberNet (dari mockup)
- * Filter & search client-side (dataset kecil)
+ * ProjectsTable — tabel Proyek Saya CyberNet
+ * Filter vendor asli, seleksi aman pada hasil terlihat,
+ * konfirmasi massal eksplisit, serta paginasi nyata.
  * ============================================================ */
 
-type Project = {
+type ProjectNodeSummary = {
+  type: string;
+  vendor?: string;
+};
+
+type ProjectRow = {
   id: string;
   name: string;
   description: string;
   status: string;
   tags: string[];
-  nodes: { type: string }[];
+  nodes: ProjectNodeSummary[];
   updatedAt: string;
 };
+
+const PAGE_SIZE = 20;
 
 const STATUS_LABEL: Record<string, string> = {
   draft: "Draft",
@@ -74,28 +82,72 @@ function formatAgo(iso: string): string {
   return new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
 }
 
-export function ProjectsTable({ initialProjects }: { initialProjects: Project[] }) {
+export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow[] }) {
   const [projects, setProjects] = useState(initialProjects);
   const [search, setSearch] = useState("");
   const [vendor, setVendor] = useState("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
   const [busy, setBusy] = useState<string | null>(null);
+  const [batchMessage, setBatchMessage] = useState<string | null>(null);
   const router = useRouter();
 
   const filtered = useMemo(() => {
     let list = projects;
     if (vendor !== "all") {
-      list = list.filter((p) => p.tags.includes(vendor) || p.nodes.some((n) => n.type === vendor));
+      list = list.filter(
+        (p) =>
+          p.tags.some((t) => t.toLowerCase() === vendor) ||
+          p.nodes.some((n) => (n.vendor ?? "").toLowerCase() === vendor)
+      );
     }
     if (search.trim()) {
       const q = search.trim().toLowerCase();
-      list = list.filter((p) => p.name.toLowerCase().includes(q));
+      list = list.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q)
+      );
     }
     return list;
   }, [projects, search, vendor]);
 
-  const toggleAll = (checked: boolean) => {
-    setSelected(checked ? new Set(filtered.map((p) => p.id)) : new Set());
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginated = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
+
+  const visibleSelectedIds = useMemo(() => {
+    const visibleIds = new Set(filtered.map((p) => p.id));
+    return [...selected].filter((id) => visibleIds.has(id));
+  }, [filtered, selected]);
+
+  const allPageSelected =
+    paginated.length > 0 && paginated.every((p) => selected.has(p.id));
+
+  const handleVendorChange = (nextVendor: string) => {
+    setVendor(nextVendor);
+    setPage(1);
+    setSelected(new Set());
+  };
+
+  const handleSearchChange = (nextSearch: string) => {
+    setSearch(nextSearch);
+    setPage(1);
+    setSelected(new Set());
+  };
+
+  const toggleAllOnPage = (checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const p of paginated) {
+        if (checked) next.add(p.id);
+        else next.delete(p.id);
+      }
+      return next;
+    });
   };
 
   const toggleOne = (id: string, checked: boolean) => {
@@ -107,24 +159,37 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
     });
   };
 
-  async function duplicate(id: string) {
+  async function duplicateOne(id: string) {
     if (busy) return;
     setBusy(id);
+    setBatchMessage(null);
     try {
       const res = await fetch(`/api/projects/${id}/duplicate`, { method: "POST" });
       if (!res.ok) throw new Error("gagal duplikasi");
+      const data = (await res.json().catch(() => ({}))) as { project?: ProjectRow };
+      if (data.project) {
+        setProjects((prev) => [data.project!, ...prev]);
+      }
       router.refresh();
     } catch {
-      alert("Gagal menduplikasi proyek.");
+      setBatchMessage("Gagal menduplikasi proyek.");
     } finally {
       setBusy(null);
     }
   }
 
-  async function remove(id: string) {
+  async function removeOne(id: string) {
     if (busy) return;
-    if (!confirm("Hapus proyek ini? Tindakan ini tidak bisa dibatalkan.")) return;
+    const target = projects.find((p) => p.id === id);
+    if (
+      !confirm(
+        `Hapus proyek "${target?.name ?? id}"? Proyek akan diarsipkan ke tempat sampah.`
+      )
+    ) {
+      return;
+    }
     setBusy(id);
+    setBatchMessage(null);
     try {
       const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("gagal hapus");
@@ -134,11 +199,82 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
         next.delete(id);
         return next;
       });
+      router.refresh();
     } catch {
-      alert("Gagal menghapus proyek.");
+      setBatchMessage("Gagal menghapus proyek.");
     } finally {
       setBusy(null);
     }
+  }
+
+  async function bulkDuplicate() {
+    if (busy || visibleSelectedIds.length === 0) return;
+    setBusy("bulk");
+    setBatchMessage(null);
+    const created: ProjectRow[] = [];
+    let failed = 0;
+
+    for (const id of visibleSelectedIds) {
+      const res = await fetch(`/api/projects/${id}/duplicate`, { method: "POST" });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { project?: ProjectRow };
+        if (data.project) created.push(data.project);
+      } else {
+        failed += 1;
+      }
+    }
+
+    if (created.length > 0) {
+      setProjects((prev) => [...created, ...prev]);
+      router.refresh();
+    }
+    if (failed > 0) {
+      setBatchMessage(`${created.length} proyek diduplikasi, ${failed} gagal.`);
+    }
+    setSelected(new Set());
+    setBusy(null);
+  }
+
+  async function bulkRemove() {
+    if (busy || visibleSelectedIds.length === 0) return;
+    const targets = filtered.filter((p) => visibleSelectedIds.includes(p.id));
+    const previewNames = targets
+      .slice(0, 3)
+      .map((p) => `"${p.name}"`)
+      .join(", ");
+    const suffix = targets.length > 3 ? ` dan ${targets.length - 3} lainnya` : "";
+    if (
+      !confirm(
+        `Hapus ${targets.length} proyek terpilih (${previewNames}${suffix})? Proyek akan dipindahkan ke tempat sampah.`
+      )
+    ) {
+      return;
+    }
+
+    setBusy("bulk");
+    setBatchMessage(null);
+    const removedIds = new Set<string>();
+    let failed = 0;
+
+    for (const id of visibleSelectedIds) {
+      const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
+      if (res.ok) removedIds.add(id);
+      else failed += 1;
+    }
+
+    if (removedIds.size > 0) {
+      setProjects((prev) => prev.filter((p) => !removedIds.has(p.id)));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const id of removedIds) next.delete(id);
+        return next;
+      });
+      router.refresh();
+    }
+    if (failed > 0) {
+      setBatchMessage(`${removedIds.size} proyek dihapus, ${failed} gagal.`);
+    }
+    setBusy(null);
   }
 
   return (
@@ -146,7 +282,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
       {/* Header + Filter */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 mb-8">
         <div>
-          <h2 className="text-[32px] font-semibold tracking-tight text-primary mb-1">
+          <h2 className="text-[28px] sm:text-[32px] font-semibold tracking-tight text-primary mb-1">
             Proyek Saya
           </h2>
           <p className="text-[14px] text-secondary">
@@ -161,24 +297,26 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
             </span>
             <input
               type="text"
+              aria-label="Cari proyek"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Cari proyek..."
               className="w-[220px] bg-bg border border-border-muted rounded-lg pl-10 pr-4 py-2 text-[14px] text-primary placeholder:text-dim focus:outline-none focus:border-neon focus:ring-1 focus:ring-neon transition-colors"
             />
           </div>
-          {/* Filter vendor */}
-          <div className="flex bg-surface border border-border-muted rounded-lg p-1">
+          {/* Filter vendor asli */}
+          <div className="flex bg-surface border border-border-muted rounded-lg p-1 overflow-x-auto">
             {[
               { v: "all", label: "Semua" },
-              { v: "switch", label: "Cisco" },
-              { v: "router", label: "Mikrotik" },
-              { v: "server", label: "Linux" },
+              { v: "cisco", label: "Cisco" },
+              { v: "mikrotik", label: "Mikrotik" },
+              { v: "linux", label: "Linux" },
             ].map((f) => (
               <button
                 key={f.v}
-                onClick={() => setVendor(f.v)}
-                className={`px-4 py-1.5 rounded-md text-[14px] cursor-pointer transition-colors ${
+                type="button"
+                onClick={() => handleVendorChange(f.v)}
+                className={`px-3 sm:px-4 py-1.5 rounded-md text-[13px] sm:text-[14px] cursor-pointer transition-colors ${
                   vendor === f.v
                     ? "bg-surface-2 text-primary"
                     : "text-secondary hover:text-primary hover:bg-high"
@@ -188,20 +326,27 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
               </button>
             ))}
           </div>
-          {/* Bulk actions */}
-          {selected.size > 0 && (
+          {/* Bulk actions hanya untuk hasil terlihat */}
+          {visibleSelectedIds.length > 0 && (
             <div className="flex items-center gap-2 border-l border-border-muted pl-3 ml-2">
+              <span className="text-[12px] text-secondary">
+                {visibleSelectedIds.length} dipilih
+              </span>
               <button
+                type="button"
                 title="Duplikat terpilih"
-                onClick={() => selected.forEach((id) => void duplicate(id))}
-                className="p-2 rounded-lg text-secondary hover:text-primary hover:bg-high transition-colors cursor-pointer"
+                disabled={busy !== null}
+                onClick={() => void bulkDuplicate()}
+                className="p-2 rounded-lg text-secondary hover:text-primary hover:bg-high transition-colors cursor-pointer disabled:opacity-40"
               >
                 <Icon name="copy" size={20} />
               </button>
               <button
+                type="button"
                 title="Hapus terpilih"
-                onClick={() => selected.forEach((id) => void remove(id))}
-                className="p-2 rounded-lg text-danger hover:bg-high transition-colors cursor-pointer"
+                disabled={busy !== null}
+                onClick={() => void bulkRemove()}
+                className="p-2 rounded-lg text-danger hover:bg-high transition-colors cursor-pointer disabled:opacity-40"
               >
                 <Icon name="trash" size={20} />
               </button>
@@ -210,16 +355,26 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
         </div>
       </div>
 
+      {batchMessage && (
+        <div
+          role="alert"
+          className="mb-4 text-[13px] bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg px-3 py-2"
+        >
+          {batchMessage}
+        </div>
+      )}
+
       {/* Table */}
-      <div className="glass-panel rounded-xl overflow-hidden shadow-lg">
+      <div className="glass-panel rounded-xl overflow-hidden shadow-lg overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-surface-2 border-b border-border-muted label-caps text-secondary">
               <th className="py-4 px-6 w-12 text-center">
                 <input
                   type="checkbox"
-                  checked={filtered.length > 0 && selected.size === filtered.length}
-                  onChange={(e) => toggleAll(e.target.checked)}
+                  aria-label="Pilih semua proyek di halaman ini"
+                  checked={allPageSelected}
+                  onChange={(e) => toggleAllOnPage(e.target.checked)}
                   className="w-[18px] h-[18px] rounded-[4px] accent-[#c3f400] cursor-pointer"
                 />
               </th>
@@ -231,7 +386,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
             </tr>
           </thead>
           <tbody className="text-[14px]">
-            {filtered.length === 0 && (
+            {paginated.length === 0 && (
               <tr>
                 <td colSpan={6} className="py-12 text-center text-secondary">
                   {search || vendor !== "all"
@@ -240,7 +395,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
                 </td>
               </tr>
             )}
-            {filtered.map((p) => {
+            {paginated.map((p) => {
               const st = STATUS_STYLE[p.status] ?? STATUS_STYLE.draft;
               const chips = countByType(p.nodes);
               return (
@@ -251,6 +406,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
                   <td className="py-4 px-6 text-center">
                     <input
                       type="checkbox"
+                      aria-label={`Pilih proyek ${p.name}`}
                       checked={selected.has(p.id)}
                       onChange={(e) => toggleOne(p.id, e.target.checked)}
                       className="w-[18px] h-[18px] rounded-[4px] accent-[#c3f400] cursor-pointer"
@@ -312,17 +468,19 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
                         <Icon name="cursor" size={17} />
                       </Link>
                       <button
+                        type="button"
                         title="Duplikat"
-                        onClick={() => void duplicate(p.id)}
-                        disabled={busy === p.id}
+                        onClick={() => void duplicateOne(p.id)}
+                        disabled={busy !== null}
                         className="text-secondary hover:text-neon p-1.5 transition-colors cursor-pointer disabled:opacity-40"
                       >
                         <Icon name="copy" size={17} />
                       </button>
                       <button
+                        type="button"
                         title="Hapus"
-                        onClick={() => void remove(p.id)}
-                        disabled={busy === p.id}
+                        onClick={() => void removeOne(p.id)}
+                        disabled={busy !== null}
                         className="text-secondary hover:text-danger p-1.5 transition-colors cursor-pointer disabled:opacity-40"
                       >
                         <Icon name="trash" size={17} />
@@ -336,14 +494,26 @@ export function ProjectsTable({ initialProjects }: { initialProjects: Project[] 
         </table>
         {/* Pagination footer */}
         <div className="bg-surface-2 border-t border-border-muted p-4 flex items-center justify-between">
-          <span className="text-[14px] text-secondary">
-            Menampilkan {filtered.length} dari {projects.length} proyek
+          <span className="text-[13px] sm:text-[14px] text-secondary">
+            Menampilkan {paginated.length} dari {filtered.length} proyek (Hal. {safePage}/{totalPages})
           </span>
           <div className="flex gap-1">
-            <button className="p-1 rounded bg-container border border-border-muted text-secondary hover:text-primary transition-colors cursor-pointer disabled:opacity-40">
+            <button
+              type="button"
+              aria-label="Halaman sebelumnya"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="p-1 rounded bg-container border border-border-muted text-secondary hover:text-primary transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
               <Icon name="chevL" size={20} />
             </button>
-            <button className="p-1 rounded bg-container border border-border-muted text-secondary hover:text-primary transition-colors cursor-pointer">
+            <button
+              type="button"
+              aria-label="Halaman berikutnya"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="p-1 rounded bg-container border border-border-muted text-secondary hover:text-primary transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
               <Icon name="chevR" size={20} />
             </button>
           </div>

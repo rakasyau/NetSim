@@ -1,48 +1,63 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ProjectCard } from "@/components/project-card";
+import { ProjectCard, type ProjectSummary } from "@/components/project-card";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { Icon } from "@/components/icons";
 
 /* ---------------------------------------------------------
  * ProjectList — daftar proyek dengan search & filter
- * Fetch dari /api/projects (server-side filtering)
+ * Sinkronisasi props, pembatalan request lama, dan update lokal instan.
  * ------------------------------------------------------- */
-type Project = {
-  id: string;
-  name: string;
-  description: string;
-  status: string;
-  tags: string[];
-  nodeCount: number;
-  updatedAt: string;
-};
 
-export function ProjectList({ initialProjects }: { initialProjects: Project[] }) {
-  const [projects, setProjects] = useState<Project[]>(initialProjects);
+export function ProjectList({ initialProjects }: { initialProjects: ProjectSummary[] }) {
+  const [projects, setProjects] = useState<ProjectSummary[]>(initialProjects);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const firstMountRef = useRef(true);
 
   const fetchProjects = useCallback(async (q: string, st: string) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setLoading(true);
-    const params = new URLSearchParams();
-    if (q) params.set("search", q);
-    if (st) params.set("status", st);
-    const res = await fetch(`/api/projects?${params.toString()}`);
-    const data = await res.json().catch(() => ({ projects: [] }));
-    setProjects(data.projects ?? []);
-    setLoading(false);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (q) params.set("search", q);
+      if (st) params.set("status", st);
+      const res = await fetch(`/api/projects?${params.toString()}`, {
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error("Gagal memuat daftar proyek.");
+      const data = (await res.json().catch(() => ({ projects: [] }))) as {
+        projects?: ProjectSummary[];
+      };
+      setProjects(data.projects ?? []);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        setError(e instanceof Error ? e.message : "Gagal memuat daftar proyek.");
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
+    if (firstMountRef.current) {
+      firstMountRef.current = false;
+      return;
+    }
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => fetchProjects(search, status), 350);
+    debounceRef.current = setTimeout(() => void fetchProjects(search, status), 350);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
+      abortRef.current?.abort();
     };
   }, [search, status, fetchProjects]);
 
@@ -56,6 +71,7 @@ export function ProjectList({ initialProjects }: { initialProjects: Project[] })
           </span>
           <input
             type="search"
+            aria-label="Cari proyek"
             className="input-dark"
             style={{ paddingLeft: "2.25rem" }}
             placeholder="Cari proyek..."
@@ -73,6 +89,7 @@ export function ProjectList({ initialProjects }: { initialProjects: Project[] })
           ].map((f) => (
             <button
               key={f.v}
+              type="button"
               onClick={() => setStatus(f.v)}
               className={`text-[12px] px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
                 status === f.v
@@ -87,11 +104,17 @@ export function ProjectList({ initialProjects }: { initialProjects: Project[] })
 
         <div className="flex-1" />
 
-        <button className="btn-accent text-[13px]" onClick={() => setDialogOpen(true)}>
+        <button type="button" className="btn-accent text-[13px]" onClick={() => setDialogOpen(true)}>
           <Icon name="add" size={16} />
           Buat Proyek
         </button>
       </div>
+
+      {error && (
+        <div role="alert" className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5">
+          {error}
+        </div>
+      )}
 
       {loading && projects.length === 0 && (
         <div className="card-dark p-10 text-center text-[13px] text-secondary">
@@ -110,7 +133,7 @@ export function ProjectList({ initialProjects }: { initialProjects: Project[] })
               : "Buat proyek pertamamu untuk mulai merancang topologi jaringan."}
           </p>
           {!search && !status && (
-            <button className="btn-accent text-[13px]" onClick={() => setDialogOpen(true)}>
+            <button type="button" className="btn-accent text-[13px]" onClick={() => setDialogOpen(true)}>
               <Icon name="add" size={16} />
               Buat Proyek Pertama
             </button>
@@ -121,7 +144,21 @@ export function ProjectList({ initialProjects }: { initialProjects: Project[] })
       {projects.length > 0 && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {projects.map((p) => (
-            <ProjectCard key={p.id} project={p} />
+            <ProjectCard
+              key={p.id}
+              project={p}
+              onDuplicated={(cloned) => setProjects((prev) => [cloned, ...prev])}
+              onDeleted={(deletedId) =>
+                setProjects((prev) => prev.filter((item) => item.id !== deletedId))
+              }
+              onStatusUpdated={(id, nextStatus) =>
+                setProjects((prev) =>
+                  prev.map((item) =>
+                    item.id === id ? { ...item, status: nextStatus } : item
+                  )
+                )
+              }
+            />
           ))}
         </div>
       )}

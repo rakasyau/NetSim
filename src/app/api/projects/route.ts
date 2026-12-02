@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { connectDB, Project, ActivityLog } from "@/lib/db";
+import { connectDB, Project, safeLogActivity } from "@/lib/db";
 
 /* ---------------------------------------------------------
  * GET  /api/projects — daftar proyek milik user (aktif)
@@ -12,6 +12,27 @@ const createSchema = z.object({
   name: z.string().trim().min(2, "Nama minimal 2 karakter").max(150),
   description: z.string().trim().max(1000).optional().default(""),
 });
+
+function parseBoundedInt(raw: string | null, defaultVal: number, min: number, max: number): number {
+  if (raw === null || raw.trim() === "") return defaultVal;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return defaultVal;
+  const intVal = Math.trunc(num);
+  return Math.min(max, Math.max(min, intVal));
+}
+
+type ProjectListRow = {
+  _id: unknown;
+  name: string;
+  description?: string;
+  status: string;
+  tags?: string[];
+  topology?: {
+    nodes?: { type: string; vendor?: string }[];
+  };
+  updatedAt?: Date | string;
+  createdAt?: Date | string;
+};
 
 export async function GET(req: Request) {
   const session = await auth();
@@ -24,12 +45,11 @@ export async function GET(req: Request) {
   const status = searchParams.get("status")?.trim() ?? "";
   const tag = searchParams.get("tag")?.trim() ?? "";
   const sort = searchParams.get("sort") ?? "updatedAt";
-  const limit = Math.min(Number(searchParams.get("limit")) || 50, 100);
-  const offset = Math.max(Number(searchParams.get("offset")) || 0, 0);
+  const limit = parseBoundedInt(searchParams.get("limit"), 50, 1, 100);
+  const offset = parseBoundedInt(searchParams.get("offset"), 0, 0, 100_000);
 
   await connectDB();
 
-  // Filter dasar: milik user & tidak terhapus
   const filter: Record<string, unknown> = {
     ownerId: session.user.id,
     deletedAt: null,
@@ -42,7 +62,6 @@ export async function GET(req: Request) {
     filter.tags = tag;
   }
   if (search) {
-    // text index: name & description
     filter.$text = { $search: search };
   }
 
@@ -54,21 +73,26 @@ export async function GET(req: Request) {
       .sort(sortField)
       .skip(offset)
       .limit(limit)
-      .select("name description status tags topology.nodes updatedAt createdAt"),
+      .select("name description status tags topology.nodes.type topology.nodes.vendor updatedAt createdAt")
+      .lean<ProjectListRow[]>(),
     Project.countDocuments(filter),
   ]);
 
   return NextResponse.json({
-    projects: projects.map((p) => ({
-      id: String(p._id),
-      name: p.name,
-      description: p.description,
-      status: p.status,
-      tags: p.tags,
-      nodeCount: p.topology?.nodes?.length ?? 0,
-      updatedAt: p.updatedAt,
-      createdAt: p.createdAt,
-    })),
+    projects: projects.map((p) => {
+      const nodes = p.topology?.nodes ?? [];
+      return {
+        id: String(p._id),
+        name: p.name,
+        description: p.description ?? "",
+        status: p.status,
+        tags: p.tags ?? [],
+        nodeCount: nodes.length,
+        nodes: nodes.map((n) => ({ type: n.type, vendor: n.vendor ?? "generic" })),
+        updatedAt: p.updatedAt instanceof Date ? p.updatedAt.toISOString() : String(p.updatedAt ?? ""),
+        createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : String(p.createdAt ?? ""),
+      };
+    }),
     total,
   });
 }
@@ -96,12 +120,13 @@ export async function POST(req: Request) {
     name: parsed.data.name,
     description: parsed.data.description,
     topology: { nodes: [], edges: [] },
+    topologyRevision: 0,
     configs: [],
     aiChatHistory: [],
     versions: [],
   });
 
-  await ActivityLog.create({
+  await safeLogActivity({
     userId: session.user.id,
     projectId: project._id,
     action: "project_created",

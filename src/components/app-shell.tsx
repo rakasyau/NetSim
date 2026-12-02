@@ -4,17 +4,16 @@ import { auth, signOut } from "@/lib/auth";
 import { Icon } from "@/components/icons";
 
 /* ============================================================
- * AppShell — shell dashboard CyberNet Modern (dari mockup)
- * Sidebar 320px + TopAppBar + konten
+ * AppShell — shell dashboard CyberNet Modern
+ * Sidebar desktop + menu navigasi mobile lengkap (termasuk Keluar)
  * ============================================================ */
 
-type NavKey = "dashboard" | "projects" | "template" | "ai" | "settings";
+type NavKey = "dashboard" | "projects" | "template" | "settings";
 
 const NAV: { key: NavKey; label: string; icon: string; href: string }[] = [
   { key: "dashboard", label: "Dashboard", icon: "dashboard", href: "/dashboard" },
   { key: "projects", label: "Proyek Saya", icon: "folder", href: "/dashboard/projects" },
   { key: "template", label: "Buat Proyek", icon: "schema", href: "/dashboard/new" },
-  { key: "ai", label: "AI Assistant", icon: "smartToy", href: "/dashboard" },
   { key: "settings", label: "Pengaturan", icon: "settings", href: "/dashboard/settings" },
 ];
 
@@ -28,10 +27,15 @@ export default async function AppShell({
   const name = session.user.name ?? "Pengguna";
   const initial = name.trim().charAt(0).toUpperCase() || "N";
 
+  async function handleSignOut() {
+    "use server";
+    await signOut({ redirectTo: "/login" });
+  }
+
   return (
     <div className="h-screen flex overflow-hidden bg-bg">
-      {/* ============ Sidebar 320px ============ */}
-      <aside className="w-[320px] bg-surface border-r border-border-muted flex flex-col p-4 flex-shrink-0 hidden md:flex">
+      {/* ============ Sidebar Desktop ============ */}
+      <aside className="w-[280px] lg:w-[320px] bg-surface border-r border-border-muted flex-col p-4 flex-shrink-0 hidden md:flex">
         {/* Brand */}
         <div className="mb-8 mt-2 flex items-center px-3 gap-3">
           <span className="w-10 h-10 rounded-full bg-surface-2 border border-border-muted flex items-center justify-center text-neon">
@@ -46,32 +50,25 @@ export default async function AppShell({
         </div>
 
         {/* Navigasi */}
-        <nav className="flex-1 space-y-1.5">
+        <nav className="flex-1 space-y-1.5" aria-label="Navigasi utama">
           {NAV.map((item) => {
             const isActive = item.key === active;
-            const isDisabled = item.key === "ai";
             return (
               <Link
                 key={item.key}
                 href={item.href}
-                aria-disabled={isDisabled}
                 className={`flex items-center gap-3 px-4 py-2.5 rounded-full text-[14px] no-underline transition-colors ${
                   isActive
                     ? "bg-neon text-on-neon font-semibold shadow-[0_4px_12px_rgba(195,244,0,0.3)]"
-                    : isDisabled
-                      ? "text-dim cursor-not-allowed"
-                      : "text-secondary hover:text-primary hover:bg-high"
+                    : "text-secondary hover:text-primary hover:bg-high"
                 }`}
               >
                 <Icon
                   name={item.icon}
                   size={19}
-                  className={isActive ? "text-on-neon" : isDisabled ? "text-neon/60" : ""}
+                  className={isActive ? "text-on-neon" : ""}
                 />
                 <span className="flex-1">{item.label}</span>
-                {isDisabled && (
-                  <span className="text-[10px] text-dim uppercase tracking-wider">Segera</span>
-                )}
               </Link>
             );
           })}
@@ -86,12 +83,7 @@ export default async function AppShell({
             <Icon name="add" size={18} />
             Simulasi Baru
           </Link>
-          <form
-            action={async () => {
-              "use server";
-              await signOut({ redirectTo: "/login" });
-            }}
-          >
+          <form action={handleSignOut}>
             <button
               type="submit"
               className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-[14px] text-dim hover:text-danger hover:bg-high cursor-pointer transition-colors"
@@ -106,42 +98,70 @@ export default async function AppShell({
       {/* ============ Konten utama ============ */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* TopAppBar */}
-        <header className="h-16 bg-container border-b border-border-muted flex items-center justify-between px-6 flex-shrink-0 relative z-20">
-          <div className="flex items-center gap-2">
-            <span className="md:hidden text-neon">
+        <header className="h-16 bg-container border-b border-border-muted flex items-center justify-between px-4 sm:px-6 flex-shrink-0 relative z-20 gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="md:hidden text-neon shrink-0">
               <Icon name="lan" size={22} />
             </span>
-            <h2 className="text-[16px] font-semibold text-primary">
+            <h2 className="text-[16px] font-semibold text-primary truncate">
               {title ?? "NetSim"}
             </h2>
-            <span className="text-[12px] text-dim">/ {name}</span>
+            <span className="text-[12px] text-dim truncate hidden sm:inline">/ {name}</span>
           </div>
-          <div className="flex items-center gap-3">
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               href="/dashboard/new"
-              className="hidden md:inline-flex items-center gap-2 px-4 py-2 rounded-full bg-surface-2 border border-border-muted text-[13px] text-primary hover:border-neon transition-colors no-underline"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-surface-2 border border-border-muted text-[12.5px] sm:text-[13px] text-primary hover:border-neon transition-colors no-underline"
             >
               <Icon name="add" size={16} />
-              Buat Proyek
+              <span className="hidden sm:inline">Buat Proyek</span>
             </Link>
-            <button
-              title="Notifikasi"
-              className="w-8 h-8 flex items-center justify-center rounded-full text-secondary hover:text-neon hover:bg-high transition-colors cursor-pointer"
-            >
-              <Icon name="bell" size={20} />
-            </button>
-            <button
-              title="Bantuan"
-              className="w-8 h-8 flex items-center justify-center rounded-full text-secondary hover:text-neon hover:bg-high transition-colors cursor-pointer"
-            >
-              <Icon name="help" size={20} />
-            </button>
-            <div
+
+            {/* Menu mobile (< md) termasuk Keluar */}
+            <details className="relative md:hidden">
+              <summary className="list-none cursor-pointer px-3 py-1.5 rounded-full bg-surface-2 border border-border-muted text-[12.5px] text-primary hover:border-neon">
+                Menu
+              </summary>
+              <div className="absolute right-0 mt-2 w-52 card-dark p-2 shadow-xl z-40 space-y-1">
+                {NAV.map((item) => {
+                  const isActive = item.key === active;
+                  return (
+                    <Link
+                      key={item.key}
+                      href={item.href}
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] no-underline ${
+                        isActive
+                          ? "bg-neon text-on-neon font-semibold"
+                          : "text-secondary hover:text-primary hover:bg-high"
+                      }`}
+                    >
+                      <Icon name={item.icon} size={16} />
+                      {item.label}
+                    </Link>
+                  );
+                })}
+                <div className="h-px bg-border-soft my-1" />
+                <form action={handleSignOut}>
+                  <button
+                    type="submit"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-danger hover:bg-high cursor-pointer"
+                  >
+                    <Icon name="logout" size={16} />
+                    Keluar
+                  </button>
+                </form>
+              </div>
+            </details>
+
+            <Link
+              href="/dashboard/settings"
               title={session.user.email ?? name}
-              className="w-8 h-8 rounded-full bg-surface-2 border border-border-muted flex items-center justify-center text-[13px] font-bold text-neon cursor-pointer"
+              aria-label="Pengaturan Profil"
+              className="w-8 h-8 rounded-full bg-surface-2 border border-border-muted flex items-center justify-center text-[13px] font-bold text-neon no-underline hover:border-neon"
             >
               {initial}
-            </div>
+            </Link>
           </div>
         </header>
 

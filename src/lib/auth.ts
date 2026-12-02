@@ -2,6 +2,7 @@ import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { z } from "zod";
 import { connectDB, User } from "@/lib/db";
+import { consumeAuthRateLimit } from "@/lib/rate-limit";
 
 /* ---------------------------------------------------------
  * Konfigurasi NextAuth v5 (Auth.js)
@@ -11,8 +12,11 @@ import { connectDB, User } from "@/lib/db";
  * ------------------------------------------------------- */
 
 const credentialsSchema = z.object({
-  email: z.string().email("Format email tidak valid"),
-  password: z.string().min(8, "Password minimal 8 karakter"),
+  email: z.string().trim().email("Format email tidak valid"),
+  password: z
+    .string()
+    .min(8, "Password minimal 8 karakter")
+    .refine((v) => new TextEncoder().encode(v).length <= 72, "Password maksimal 72 byte UTF-8"),
 });
 
 export const authConfig = {
@@ -33,8 +37,12 @@ export const authConfig = {
         const parsed = credentialsSchema.safeParse(credentials);
         if (!parsed.success) return null;
 
-        const { email, password } = parsed.data;
+        const email = parsed.data.email.toLowerCase();
+        const { password } = parsed.data;
         await connectDB();
+
+        const gate = await consumeAuthRateLimit(`login:email:${email}`, 8, 600);
+        if (!gate.allowed) return null;
 
         // passwordHash di-select false → minta eksplisit
         const user = await User.findOne({ email }).select("+passwordHash");

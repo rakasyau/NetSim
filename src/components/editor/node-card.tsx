@@ -32,7 +32,7 @@ function NodeCardInner({ data, selected }: NodeProps<FlowNode>) {
       {/* Handle kiri: target (masuk) — satu per interface */}
       {data.interfaces.map((iface, i) => (
         <Handle
-          key={`t-${iface.name}`}
+          key={`t-${i}`}
           type="target"
           position={Position.Left}
           id={`target-${iface.name}`}
@@ -44,7 +44,7 @@ function NodeCardInner({ data, selected }: NodeProps<FlowNode>) {
       {/* Handle kanan: source (keluar) */}
       {data.interfaces.map((iface, i) => (
         <Handle
-          key={`s-${iface.name}`}
+          key={`s-${i}`}
           type="source"
           position={Position.Right}
           id={`source-${iface.name}`}
@@ -73,7 +73,7 @@ function NodeCardInner({ data, selected }: NodeProps<FlowNode>) {
       <div className="node-iface-list">
         {data.interfaces.map((iface, i) => (
           <div
-            key={iface.name}
+            key={i}
             className="node-iface"
             style={{
               top: HEAD_H + i * ROW_H,

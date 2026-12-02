@@ -20,16 +20,23 @@ export function SettingsForm() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    fetch("/api/me")
-      .then((r) => r.json())
-      .then((data) => {
+    const ctrl = new AbortController();
+    fetch("/api/me", { signal: ctrl.signal })
+      .then(async (r) => {
+        const data = (await r.json().catch(() => ({}))) as { error?: string; user?: Profile };
+        if (!r.ok) throw new Error(data.error ?? "Gagal memuat profil.");
         if (data.user) {
           setProfile(data.user);
           setName(data.user.name);
           setInstitution(data.user.institution ?? "");
         }
       })
-      .catch(() => setError("Gagal memuat profil."));
+      .catch((e) => {
+        if ((e as Error).name !== "AbortError") {
+          setError(e instanceof Error ? e.message : "Gagal memuat profil.");
+        }
+      });
+    return () => ctrl.abort();
   }, []);
 
   async function handleSubmit(e: FormEvent) {
@@ -38,21 +45,51 @@ export function SettingsForm() {
     setMessage(null);
     setError(null);
 
-    const res = await fetch("/api/me", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, institution }),
-    });
-    const data = await res.json().catch(() => ({}));
+    try {
+      const res = await fetch("/api/me", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, institution }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        user?: Partial<Profile>;
+      };
 
-    setSaving(false);
-    if (!res.ok) {
-      setError(data.error ?? "Gagal menyimpan.");
-      return;
+      if (!res.ok) {
+        setError(data.error ?? "Gagal menyimpan.");
+        return;
+      }
+      setMessage("Profil berhasil diperbarui.");
+      if (data.user) {
+        setProfile((prev) =>
+          prev
+            ? { ...prev, ...data.user }
+            : {
+                id: data.user?.id ?? "",
+                name: data.user?.name ?? name,
+                email: data.user?.email ?? "",
+                institution: data.user?.institution ?? institution,
+                role: data.user?.role ?? "user",
+                createdAt: data.user?.createdAt ?? "",
+              }
+        );
+      }
+    } catch {
+      setError("Gagal terhubung ke server. Periksa koneksi internetmu.");
+    } finally {
+      setSaving(false);
     }
-    setMessage("Profil berhasil diperbarui ✅");
-    setProfile(data.user);
   }
+
+  const formattedDate =
+    profile?.createdAt && !Number.isNaN(new Date(profile.createdAt).getTime())
+      ? new Date(profile.createdAt).toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
+      : "-";
 
   return (
     <div className="max-w-[520px]">
@@ -60,20 +97,29 @@ export function SettingsForm() {
       <p className="text-[14px] text-secondary mb-6">Perbarui informasi akunmu.</p>
 
       {error && (
-        <div className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5">
+        <div
+          role="alert"
+          className="mb-4 text-[13px] bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5"
+        >
           {error}
         </div>
       )}
       {message && (
-        <div className="mb-4 text-[13px] bg-neon/10 border border-neon/40 text-neon rounded-lg px-3 py-2.5">
+        <div
+          role="status"
+          className="mb-4 text-[13px] bg-neon/10 border border-neon/40 text-neon rounded-lg px-3 py-2.5"
+        >
           {message}
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="card-dark p-6 flex flex-col gap-4">
         <div>
-          <label className="block label-caps text-secondary mb-1.5">Nama Lengkap</label>
+          <label htmlFor="settings-name" className="block label-caps text-secondary mb-1.5">
+            Nama Lengkap
+          </label>
           <input
+            id="settings-name"
             type="text"
             required
             className="input-dark"
@@ -83,10 +129,11 @@ export function SettingsForm() {
         </div>
 
         <div>
-          <label className="block label-caps text-secondary mb-1.5">
+          <label htmlFor="settings-email" className="block label-caps text-secondary mb-1.5">
             Email <span className="normal-case text-[10px]">(tidak bisa diubah)</span>
           </label>
           <input
+            id="settings-email"
             type="email"
             disabled
             className="input-dark opacity-50 cursor-not-allowed"
@@ -95,8 +142,11 @@ export function SettingsForm() {
         </div>
 
         <div>
-          <label className="block label-caps text-secondary mb-1.5">Institusi</label>
+          <label htmlFor="settings-institution" className="block label-caps text-secondary mb-1.5">
+            Institusi
+          </label>
           <input
+            id="settings-institution"
             type="text"
             className="input-dark"
             placeholder="Sekolah / Kampus / Perusahaan"
@@ -112,13 +162,7 @@ export function SettingsForm() {
 
       {profile && (
         <p className="text-[12px] text-dim mt-4">
-          Member sejak{" "}
-          {new Date(profile.createdAt).toLocaleDateString("id-ID", {
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-          })}
-          {" · "}Role: {profile.role}
+          Member sejak {formattedDate} · Role: {profile.role || "user"}
         </p>
       )}
     </div>
