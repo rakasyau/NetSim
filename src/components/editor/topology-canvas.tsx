@@ -238,11 +238,7 @@ function CanvasInner() {
         onConnect={onConnect}
         onDrop={onDrop}
         onDragOver={onDragOver}
-        onSelectionChange={({ nodes: sel }) => {
-          if (sel.length === 1 && sel[0].id !== useEditorStore.getState().selectedNodeId) {
-            selectNode(sel[0].id);
-          }
-        }}
+        onNodeClick={(_e, node) => selectNode(node.id)}
         onPaneClick={() => selectNode(null)}
         onNodeDoubleClick={(_e, node) => selectNode(node.id)}
         nodeTypes={nodeTypes}
@@ -268,7 +264,8 @@ function CanvasInner() {
           pannable
           zoomable
           nodeStrokeWidth={2}
-          className="hidden md:block !w-[148px] !h-[102px] opacity-85 hover:opacity-100 transition-opacity"
+          style={{ width: 156, height: 108 }}
+          className="hidden md:block opacity-85 hover:opacity-100 transition-opacity"
           nodeColor={(n) => {
             const d = n.data as { vendor?: string };
             const colors: Record<string, string> = {

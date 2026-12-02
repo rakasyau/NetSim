@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const REQUIRED_MODEL = 'gemini-3.6-flash';
+const REQUIRED_MODELS = ['gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-2.5-flash'];
 
 function loadEnvLocal() {
   const p = path.join(process.cwd(), '.env.local');
@@ -45,35 +45,40 @@ try {
   console.error('MongoDB  : GAGAL —', e instanceof Error ? e.message : 'Koneksi gagal');
 }
 
-// --- Tes 2: Gemini auth + kecocokan model ---
-let geminiOk = false;
+// --- Tes 2: Gemini auth + kecocokan model utama & fallback ---
+let geminiOk = true;
 try {
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${REQUIRED_MODEL}`,
-    {
-      headers: {
-        'x-goog-api-key': key,
-      },
-      signal: AbortSignal.timeout(15000),
-    }
-  );
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok || data.error) {
-    console.error('Gemini   : GAGAL —', data?.error?.message ?? `HTTP ${r.status}`);
-  } else {
-    const methods = Array.isArray(data.supportedGenerationMethods)
-      ? data.supportedGenerationMethods
-      : [];
-    const supportsGenerate = methods.includes('generateContent');
-    geminiOk = data.name === `models/${REQUIRED_MODEL}` && supportsGenerate;
-    console.log(
-      'Gemini   :',
-      geminiOk
-        ? `OK (model ${REQUIRED_MODEL} mendukung generateContent)`
-        : `GAGAL (model ${REQUIRED_MODEL} tidak mendukung generateContent)`
+  for (const model of REQUIRED_MODELS) {
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}`,
+      {
+        headers: {
+          'x-goog-api-key': key,
+        },
+        signal: AbortSignal.timeout(15000),
+      }
     );
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || data.error) {
+      geminiOk = false;
+      console.error(`Gemini   : GAGAL (${model}) —`, data?.error?.message ?? `HTTP ${r.status}`);
+    } else {
+      const methods = Array.isArray(data.supportedGenerationMethods)
+        ? data.supportedGenerationMethods
+        : [];
+      const supportsGenerate = methods.includes('generateContent');
+      const okModel = data.name === `models/${model}` && supportsGenerate;
+      if (!okModel) geminiOk = false;
+      console.log(
+        'Gemini   :',
+        okModel
+          ? `OK (model ${model} mendukung generateContent)`
+          : `GAGAL (model ${model} tidak mendukung generateContent)`
+      );
+    }
   }
 } catch (e) {
+  geminiOk = false;
   console.error('Gemini   : GAGAL —', e instanceof Error ? e.message : 'Permintaan gagal');
 }
 

@@ -7,6 +7,13 @@ import { toFlow, toStored, type FlowEdge, type FlowNode } from "@/lib/topology-t
 import { findDuplicateIPs, parseIPv4Cidr, validateTopology } from "@/lib/topology-validation";
 import { hasUnresolvedPlaceholders, lintConfig, scriptArtifactMeta } from "@/lib/linters";
 import { CONFIG_TEMPLATES, templatesForNode } from "@/lib/templates";
+import {
+  GEMINI_FALLBACK_MODEL,
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_MODEL,
+  GeminiError,
+  geminiGenerate,
+} from "@/lib/gemini";
 import Project from "@/models/Project";
 
 test("H01 & H05: hashPrompt mengisolasi scope proyek/user dan membaca payload penuh > 4000 karakter", () => {
@@ -200,4 +207,137 @@ test("L04: duplikasi proyek dengan nama 150 karakter memotong aman <= 150 karakt
   assert.ok(cloned.name.endsWith(" (Salinan)"));
   assert.ok(cloned.name.length <= 150);
   assert.equal(cloned.topologyRevision, 0);
+});
+
+test("Gemini 4 Hydrogen primary, filter thought parts, fallback otomatis saat 503, dan tidak fallback pada 429", async () => {
+  const origFetch = globalThis.fetch;
+  const origKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test-key-local";
+
+  try {
+    // 1. Primary gemini-4-hydrogen berhasil & filter part thought:true
+    const urls1: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      urls1.push(String(input));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  { thought: true, text: "thinking internal..." },
+                  { text: '{"ok":true}' },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const okRes = await geminiGenerate({
+      mode: "topology",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+    });
+    assert.equal(okRes.modelUsed, GEMINI_MODEL);
+    assert.equal(okRes.fallbackUsed, false);
+    assert.deepEqual(okRes.json, { ok: true });
+    assert.equal(urls1.length, 1);
+    assert.ok(urls1[0]!.includes(`/models/${GEMINI_MODEL}:generateContent`));
+
+    // 2. Primary HTTP 503 → fallback otomatis ke gemini-3.6-flash
+    const urls2: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      urls2.push(String(input));
+      if (urls2.length === 1) {
+        return new Response(JSON.stringify({ error: { code: 503, message: "high demand" } }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: { parts: [{ text: '{"ok":"fallback"}' }] },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const fbRes = await geminiGenerate({
+      mode: "config",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+    });
+    assert.equal(fbRes.modelUsed, GEMINI_FALLBACK_MODEL);
+    assert.equal(fbRes.fallbackUsed, true);
+    assert.deepEqual(fbRes.json, { ok: "fallback" });
+    assert.equal(urls2.length, 2);
+    assert.ok(urls2[0]!.includes(`/models/${GEMINI_MODEL}:generateContent`));
+    assert.ok(urls2[1]!.includes(`/models/${GEMINI_FALLBACK_MODEL}:generateContent`));
+
+    // 3. Primary + Tier-2 sama-sama HTTP 503 → fallback otomatis ke Tier-3 (gemini-2.5-flash)
+    const urls3Tier: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      urls3Tier.push(String(input));
+      if (urls3Tier.length <= 2) {
+        return new Response(JSON.stringify({ error: { code: 503, message: "high demand" } }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: { parts: [{ text: "Balasan dari fallback tingkat 3." }] },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const fbTier3 = await geminiGenerate({
+      mode: "chat",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+    });
+    const expectedTier3 = GEMINI_FALLBACK_MODELS[1];
+    assert.equal(fbTier3.modelUsed, expectedTier3);
+    assert.equal(fbTier3.fallbackUsed, true);
+    assert.equal(fbTier3.text, "Balasan dari fallback tingkat 3.");
+    assert.equal(urls3Tier.length, 3);
+    assert.ok(urls3Tier[0]!.includes(`/models/${GEMINI_MODEL}:generateContent`));
+    assert.ok(urls3Tier[1]!.includes(`/models/${GEMINI_FALLBACK_MODELS[0]}:generateContent`));
+    assert.ok(urls3Tier[2]!.includes(`/models/${expectedTier3}:generateContent`));
+
+    // 4. Primary HTTP 429 → lempar GeminiError(429) tanpa mencoba fallback
+    const urls3: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      urls3.push(String(input));
+      return new Response(JSON.stringify({ error: { code: 429, message: "quota exceeded" } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      geminiGenerate({ mode: "chat", systemPrompt: "sys", userPrompt: "usr" }),
+      (err: unknown) => err instanceof GeminiError && err.status === 429
+    );
+    assert.equal(urls3.length, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = origKey;
+  }
 });

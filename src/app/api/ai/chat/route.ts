@@ -133,7 +133,13 @@ export async function POST(req: Request) {
       }
     );
 
-    return NextResponse.json({ reply, remaining: quota.remaining, resetAt: quota.resetAt });
+    return NextResponse.json({
+      reply,
+      remaining: quota.remaining,
+      resetAt: quota.resetAt,
+      modelUsed: res.modelUsed,
+      fallbackUsed: res.fallbackUsed,
+    });
   } catch (e) {
     if (e instanceof GeminiError) {
       return NextResponse.json({ error: e.message }, { status: e.status });

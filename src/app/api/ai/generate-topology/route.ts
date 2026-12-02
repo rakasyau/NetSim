@@ -77,6 +77,8 @@ export async function POST(req: Request) {
     const cacheScope = `${PROMPT_SCHEMA_VERSION}`;
     const cached = await getCached("topology", cacheScope, prompt);
     let parsedRaw: z.infer<typeof aiOutputSchema> | null = null;
+    let modelUsed = "cache";
+    let fallbackUsed = false;
 
     if (cached) {
       const check = aiOutputSchema.safeParse(cached);
@@ -91,6 +93,8 @@ export async function POST(req: Request) {
         systemPrompt: SYSTEM_PROMPT_GENERATE_TOPOLOGY,
         userPrompt: prompt,
       });
+      modelUsed = res.modelUsed;
+      fallbackUsed = res.fallbackUsed;
       const check = aiOutputSchema.safeParse(res.json);
       if (!check.success) {
         return NextResponse.json(
@@ -133,6 +137,8 @@ export async function POST(req: Request) {
       edges,
       remaining: quota.remaining,
       resetAt: quota.resetAt,
+      modelUsed,
+      fallbackUsed,
     });
   } catch (e) {
     if (e instanceof GeminiError) {

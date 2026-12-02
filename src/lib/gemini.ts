@@ -1,12 +1,15 @@
 /* ============================================================
  * gemini.ts — client server-side untuk Gemini API.
  * API key TIDAK PERNAH dikirim ke client (hanya dipakai di route).
- * Model: gemini-3.6-flash (terverifikasi tersedia di akun)
+ * Model utama: gemini-4-hydrogen, fallback berjenjang: gemini-3.6-flash → gemini-2.5-flash saat 503/504/timeout
  * ============================================================ */
 
-export const GEMINI_MODEL = "gemini-3.6-flash";
-export const PROMPT_SCHEMA_VERSION = "2026-12-02";
+export const GEMINI_MODEL = "gemini-4-hydrogen";
+export const GEMINI_FALLBACK_MODEL = "gemini-3.6-flash";
+export const GEMINI_FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-2.5-flash"] as const;
+export const PROMPT_SCHEMA_VERSION = "2026-12-02-h4";
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
+const FALLOVER_TIMEOUT_MS = 25_000;
 const REQUEST_TIMEOUT_MS = 45_000;
 
 export type GeminiMode = "topology" | "config" | "chat";
@@ -18,9 +21,9 @@ const TEMPERATURE: Record<GeminiMode, number> = {
 };
 
 const MAX_OUTPUT_TOKENS: Record<GeminiMode, number> = {
-  topology: 4096,
-  config: 6144,
-  chat: 2048,
+  topology: 8192,
+  config: 12288,
+  chat: 4096,
 };
 
 export class GeminiError extends Error {
@@ -40,33 +43,61 @@ function apiKey(): string {
 
 type GeminiPart = { text?: string; thought?: boolean };
 
-async function callGeminiWithRetry(url: string, body: Record<string, unknown>): Promise<Response> {
+async function callGeminiWithFallback(
+  body: Record<string, unknown>
+): Promise<{ res: Response; modelUsed: string; fallbackUsed: boolean }> {
+  const models: readonly string[] = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey(),
-        },
-        body: JSON.stringify(body),
-        cache: "no-store",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      if ((res.status === 503 || res.status === 504) && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 400));
-        continue;
-      }
-      return res;
-    } catch (err) {
-      lastError = err;
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 400));
-        continue;
+
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i]!;
+    const hasFallback = i < models.length - 1;
+    const maxAttempts = hasFallback ? 1 : 2;
+    const timeoutMs = hasFallback ? FALLOVER_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+    const url = `${API_BASE}/models/${model}:generateContent`;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey(),
+          },
+          body: JSON.stringify(body),
+          cache: "no-store",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+
+        if (res.status === 503 || res.status === 504) {
+          if (hasFallback) {
+            console.warn(`[gemini] ${model} HTTP ${res.status}, beralih ke fallback ${models[i + 1]}`);
+            break;
+          }
+          if (attempt < maxAttempts - 1) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          return { res, modelUsed: model, fallbackUsed: i > 0 };
+        }
+
+        return { res, modelUsed: model, fallbackUsed: i > 0 };
+      } catch (err) {
+        lastError = err;
+        if (hasFallback) {
+          console.warn(
+            `[gemini] ${model} gagal (${err instanceof Error ? err.name : "error"}), beralih ke fallback ${models[i + 1]}`
+          );
+          break;
+        }
+        if (attempt < maxAttempts - 1) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
       }
     }
   }
+
   const isTimeout = lastError instanceof Error && lastError.name === "TimeoutError";
   throw new GeminiError(
     isTimeout
@@ -89,7 +120,7 @@ export async function geminiGenerate(opts: {
   history?: { role: "user" | "model"; text: string }[];
   /** Data konteks terstruktur untuk dimasukkan sebagai data referensi saja */
   extra?: string;
-}): Promise<{ text: string; json?: unknown }> {
+}): Promise<{ text: string; json?: unknown; modelUsed: string; fallbackUsed: boolean }> {
   const { mode, systemPrompt, userPrompt, history = [], extra } = opts;
   const isJson = mode !== "chat";
 
@@ -114,7 +145,7 @@ export async function geminiGenerate(opts: {
     },
   };
 
-  const res = await callGeminiWithRetry(`${API_BASE}/models/${GEMINI_MODEL}:generateContent`, body);
+  const { res, modelUsed, fallbackUsed } = await callGeminiWithFallback(body);
 
   if (!res.ok) {
     const rawErr = await res.text().catch(() => "");
@@ -169,8 +200,8 @@ export async function geminiGenerate(opts: {
       console.error("[gemini] JSON parse error, sample:", rawText.slice(0, 300));
       throw new GeminiError("Layanan AI mengembalikan format JSON yang tidak valid.", 502);
     }
-    return { text: rawText, json: parsed };
+    return { text: rawText, json: parsed, modelUsed, fallbackUsed };
   }
 
-  return { text: rawText };
+  return { text: rawText, modelUsed, fallbackUsed };
 }

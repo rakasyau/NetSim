@@ -816,14 +816,21 @@ function InlineMd({ text }: { text: string }) {
         if (t.startsWith("### ")) {
           return (
             <p key={i} className="font-bold text-[14px] mt-1">
-              {t.slice(4)}
+              <InlineSpans text={t.slice(4)} />
             </p>
           );
         }
         if (t.startsWith("## ")) {
           return (
             <p key={i} className="font-bold text-[14.5px] mt-1">
-              {t.slice(3)}
+              <InlineSpans text={t.slice(3)} />
+            </p>
+          );
+        }
+        if (t.startsWith("# ")) {
+          return (
+            <p key={i} className="font-bold text-[15px] mt-1">
+              <InlineSpans text={t.slice(2)} />
             </p>
           );
         }

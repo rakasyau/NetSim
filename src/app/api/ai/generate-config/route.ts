@@ -145,6 +145,8 @@ export async function POST(req: Request) {
   try {
     const cached = await getCached("config", cacheScope, promptPayload);
     let validatedItems: { nodeId: string; script: string }[];
+    let modelUsed = "cache";
+    let fallbackUsed = false;
 
     if (cached) {
       const parsedCache = aiConfigOutputSchema.safeParse(cached);
@@ -167,6 +169,8 @@ export async function POST(req: Request) {
         userPrompt: "Generate konfigurasi untuk semua perangkat configurable pada topologi berikut:",
         extra: promptPayload,
       });
+      modelUsed = res.modelUsed;
+      fallbackUsed = res.fallbackUsed;
 
       const parsedOut = aiConfigOutputSchema.safeParse(res.json);
       if (!parsedOut.success) {
@@ -272,6 +276,8 @@ export async function POST(req: Request) {
       remaining: quota.remaining,
       resetAt: quota.resetAt,
       applied: apply,
+      modelUsed,
+      fallbackUsed,
     });
   } catch (e) {
     if (e instanceof GeminiError) {
