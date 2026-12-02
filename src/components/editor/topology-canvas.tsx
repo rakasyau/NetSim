@@ -51,6 +51,7 @@ function CanvasInner() {
   const addNode = useEditorStore((s) => s.addNode);
   const addEdge = useEditorStore((s) => s.addEdge);
   const selectNode = useEditorStore((s) => s.selectNode);
+  const topologyApplyVersion = useEditorStore((s) => s.topologyApplyVersion);
   const save = useEditorStore((s) => s.save);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
@@ -80,6 +81,15 @@ function CanvasInner() {
     });
     return () => cancelAnimationFrame(raf);
   }, [projectId, nodes.length, fitView]);
+
+  /* fitView otomatis setiap kali topologi AI baru diterapkan ke kanvas */
+  useEffect(() => {
+    if (topologyApplyVersion <= 0) return;
+    const raf = requestAnimationFrame(() => {
+      void fitView({ padding: 0.3, maxZoom: 0.95, duration: 220 });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [topologyApplyVersion, fitView]);
 
   const hostnameKey = useMemo(
     () => nodes.map((n) => n.data.hostname).join("\0"),
@@ -228,9 +238,12 @@ function CanvasInner() {
         onConnect={onConnect}
         onDrop={onDrop}
         onDragOver={onDragOver}
-        onSelectionChange={({ nodes: sel }) =>
-          selectNode(sel.length === 1 ? sel[0].id : null)
-        }
+        onSelectionChange={({ nodes: sel }) => {
+          if (sel.length === 1 && sel[0].id !== useEditorStore.getState().selectedNodeId) {
+            selectNode(sel[0].id);
+          }
+        }}
+        onPaneClick={() => selectNode(null)}
         onNodeDoubleClick={(_e, node) => selectNode(node.id)}
         nodeTypes={nodeTypes}
         deleteKeyCode={["Delete", "Backspace"]}
@@ -255,6 +268,7 @@ function CanvasInner() {
           pannable
           zoomable
           nodeStrokeWidth={2}
+          className="hidden md:block !w-[148px] !h-[102px] opacity-85 hover:opacity-100 transition-opacity"
           nodeColor={(n) => {
             const d = n.data as { vendor?: string };
             const colors: Record<string, string> = {

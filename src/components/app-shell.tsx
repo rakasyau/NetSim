@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth, signOut } from "@/lib/auth";
+import { connectDB, isValidObjectId, User } from "@/lib/db";
 import { Icon } from "@/components/icons";
 
 /* ============================================================
@@ -24,7 +25,18 @@ export default async function AppShell({
 }: Readonly<{ children: React.ReactNode; active: NavKey; title?: string }>) {
   const session = await auth();
   if (!session?.user) redirect("/login");
-  const name = session.user.name ?? "Pengguna";
+  let name = session.user.name ?? "Pengguna";
+  if (session.user.id && isValidObjectId(session.user.id)) {
+    try {
+      await connectDB();
+      const dbUser = await User.findById(session.user.id)
+        .select("name")
+        .lean<{ name?: string } | null>();
+      if (dbUser?.name) name = dbUser.name;
+    } catch {
+      /* fallback ke nama di sesi jika DB sementara gagal */
+    }
+  }
   const initial = name.trim().charAt(0).toUpperCase() || "N";
 
   async function handleSignOut() {

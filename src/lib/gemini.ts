@@ -38,7 +38,7 @@ function apiKey(): string {
   return key;
 }
 
-type GeminiPart = { text?: string };
+type GeminiPart = { text?: string; thought?: boolean };
 
 async function callGeminiWithRetry(url: string, body: Record<string, unknown>): Promise<Response> {
   let lastError: unknown = null;
@@ -145,6 +145,7 @@ export async function geminiGenerate(opts: {
   }
 
   const rawText = (candidate?.content?.parts ?? [])
+    .filter((p) => !p?.thought)
     .map((p) => (typeof p?.text === "string" ? p.text : ""))
     .join("");
 

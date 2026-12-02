@@ -191,6 +191,44 @@ export function EditorClient({ project }: { project: ProjectData }) {
         }
       }
 
+      const configurableTypes = new Set(["router", "switch", "server", "firewall"]);
+      const dirtyConfigs = s.nodes
+        .filter((n) => configurableTypes.has(n.data.type))
+        .map((n) => {
+          const draft = s.draftScriptsByNode[n.id];
+          const savedScript = s.configsByNode[n.id]?.script ?? "";
+          if (draft === undefined || draft === savedScript) return null;
+          return {
+            nodeId: n.id,
+            script: draft,
+            generatedBy: "user" as const,
+          };
+        })
+        .filter(
+          (c): c is { nodeId: string; script: string; generatedBy: "user" } =>
+            c !== null
+        );
+
+      if (dirtyConfigs.length > 0) {
+        const cfgRes = await fetch(`/api/projects/${project.id}/configs`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ configs: dirtyConfigs }),
+        });
+        const cfgData = (await cfgRes.json().catch(() => ({}))) as {
+          error?: string;
+          configs?: StoredNodeConfig[];
+        };
+        if (!cfgRes.ok) {
+          throw new Error(
+            cfgData.error ?? "Gagal menyinkronkan draf konfigurasi sebelum ekspor."
+          );
+        }
+        if (Array.isArray(cfgData.configs)) {
+          s.commitSavedConfigs(cfgData.configs);
+        }
+      }
+
       const qs = allowPlaceholders ? "?allowPlaceholders=1" : "";
       const res = await fetch(`/api/projects/${project.id}/export${qs}`);
       if (!res.ok) {
@@ -296,6 +334,8 @@ export function EditorClient({ project }: { project: ProjectData }) {
               onClick={() => setExportOpen((v) => !v)}
               disabled={exporting}
               aria-expanded={exportOpen}
+              aria-label={exporting ? "Mengekspor proyek" : "Ekspor proyek"}
+              title="Ekspor"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-surface-2 border border-border-muted text-[12px] text-primary hover:border-neon transition-colors cursor-pointer disabled:opacity-50"
             >
               <Icon name="download" size={15} />

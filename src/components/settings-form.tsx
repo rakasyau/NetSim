@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 
 type Profile = {
   id: string;
@@ -12,6 +13,7 @@ type Profile = {
 };
 
 export function SettingsForm() {
+  const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [name, setName] = useState("");
   const [institution, setInstitution] = useState("");
@@ -61,6 +63,7 @@ export function SettingsForm() {
         return;
       }
       setMessage("Profil berhasil diperbarui.");
+      router.refresh();
       if (data.user) {
         setProfile((prev) =>
           prev

@@ -66,6 +66,7 @@ type EditorStore = {
   localRevision: number;
   ackedRevision: number;
   serverRevision: number;
+  topologyApplyVersion: number;
   conflictDetected: boolean;
   configsByNode: Record<string, StoredNodeConfig>;
   draftScriptsByNode: Record<string, string>;
@@ -114,6 +115,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   localRevision: 0,
   ackedRevision: 0,
   serverRevision: 0,
+  topologyApplyVersion: 0,
   conflictDetected: false,
   configsByNode: {},
   draftScriptsByNode: {},
@@ -140,6 +142,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
       localRevision: 0,
       ackedRevision: 0,
       serverRevision: opts?.serverRevision ?? 0,
+      topologyApplyVersion: 0,
       conflictDetected: false,
       configsByNode,
       draftScriptsByNode,
@@ -172,9 +175,9 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     let nextEdges = prevState.edges;
     let nextSelected = prevState.selectedNodeId;
 
-    const selectChange = changes.find((c) => c.type === "select");
-    if (selectChange && "selected" in selectChange) {
-      nextSelected = selectChange.selected ? selectChange.id : null;
+    const selectTrue = changes.find((c) => c.type === "select" && c.selected === true);
+    if (selectTrue && "id" in selectTrue) {
+      nextSelected = selectTrue.id;
     }
 
     if (removeChanges.length > 0 && beforeRemove) {
@@ -288,6 +291,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
       edges,
       selectedNodeId: null,
       localRevision: s.localRevision + 1,
+      topologyApplyVersion: s.topologyApplyVersion + 1,
       saveState: "dirty",
     });
   },

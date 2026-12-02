@@ -858,7 +858,7 @@ function InlineMd({ text }: { text: string }) {
 }
 
 function InlineSpans({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   return (
     <>
       {parts.map((p, i) => {
@@ -874,6 +874,13 @@ function InlineSpans({ text }: { text: string }) {
             <code key={i} className="bg-bg border border-border-muted rounded px-1 py-px font-mono text-[11.5px]">
               {p.slice(1, -1)}
             </code>
+          );
+        }
+        if (p.startsWith("*") && p.endsWith("*") && p.length > 2) {
+          return (
+            <em key={i} className="italic text-primary/95">
+              {p.slice(1, -1)}
+            </em>
           );
         }
         return <span key={i}>{p}</span>;

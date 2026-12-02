@@ -20,6 +20,7 @@ const credentialsSchema = z.object({
 });
 
 export const authConfig = {
+  trustHost: true,
   pages: {
     signIn: "/login",
   },
