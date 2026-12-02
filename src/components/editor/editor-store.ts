@@ -58,6 +58,7 @@ let activeSavePromise: Promise<boolean> | null = null;
 
 type EditorStore = {
   projectId: string | null;
+  localOnly: boolean;
   nodes: FlowNode[];
   edges: FlowEdge[];
   selectedNodeId: string | null;
@@ -81,7 +82,7 @@ type EditorStore = {
     projectId: string,
     nodes: FlowNode[],
     edges: FlowEdge[],
-    opts?: { serverRevision?: number; configs?: StoredNodeConfig[] }
+    opts?: { serverRevision?: number; configs?: StoredNodeConfig[]; localOnly?: boolean }
   ) => void;
   setInteractionMode: (mode: "select" | "pan") => void;
   onNodesChange: (changes: NodeChange<FlowNode>[]) => void;
@@ -107,6 +108,7 @@ type EditorStore = {
 
 export const useEditorStore = create<EditorStore>((set, get) => ({
   projectId: null,
+  localOnly: false,
   nodes: [],
   edges: [],
   selectedNodeId: null,
@@ -135,6 +137,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     }
     set({
       projectId,
+      localOnly: opts?.localOnly ?? false,
       nodes,
       edges,
       selectedNodeId: null,
@@ -512,7 +515,12 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   },
 
   save: async (opts) => {
-    const initialProjectId = get().projectId;
+    const state = get();
+    if (state.localOnly) {
+      set({ saveState: "saved", ackedRevision: state.localRevision, conflictDetected: false, error: null });
+      return true;
+    }
+    const initialProjectId = state.projectId;
     if (!initialProjectId) return false;
 
     if (activeSavePromise) {

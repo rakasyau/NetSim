@@ -3,13 +3,14 @@ import { authConfig } from "@/lib/auth";
 
 /* ---------------------------------------------------------
  * Proteksi route — proxy.ts (pengganti middleware di Next 16)
- * Route publik: /, /login, /register, /api/auth/*, /api/register
+ * Route publik: /, /sandbox, /login, /register, /videos/*, /api/auth/*, /api/register
  * Route privat: /dashboard, /editor, /api/projects, /api/me, /api/ai/*
  * ------------------------------------------------------- */
 export const { auth } = NextAuth(authConfig);
 
 const PUBLIC_EXACT_PATHS = new Set([
   "/",
+  "/sandbox",
   "/login",
   "/register",
   "/api/register",
@@ -22,6 +23,7 @@ const PUBLIC_EXACT_PATHS = new Set([
 function isPublicRoute(pathname: string): boolean {
   if (PUBLIC_EXACT_PATHS.has(pathname)) return true;
   if (pathname === "/api/auth" || pathname.startsWith("/api/auth/")) return true;
+  if (pathname.startsWith("/videos/")) return true;
   if (pathname.startsWith("/_next/")) return true;
   return false;
 }
@@ -53,5 +55,5 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$|icon\\.svg$|robots\\.txt$|sitemap\\.xml$).*)"],
+  matcher: ["/((?!_next/static|_next/image|videos/|favicon\\.ico$|icon\\.svg$|robots\\.txt$|sitemap\\.xml$).*)"],
 };

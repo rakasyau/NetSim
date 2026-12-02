@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth, signOut } from "@/lib/auth";
 import { connectDB, isValidObjectId, User } from "@/lib/db";
+import { NetSimLogo } from "@/components/brand-logo";
 import { Icon } from "@/components/icons";
 
 /* ============================================================
@@ -47,19 +48,11 @@ export default async function AppShell({
   return (
     <div className="h-screen flex overflow-hidden bg-bg">
       {/* ============ Sidebar Desktop ============ */}
-      <aside className="w-[280px] lg:w-[320px] bg-surface border-r border-border-muted flex-col p-4 flex-shrink-0 hidden md:flex">
+      <aside className="w-[248px] lg:w-[264px] bg-surface border-r border-border-muted flex-col p-4 flex-shrink-0 hidden md:flex">
         {/* Brand */}
-        <div className="mb-8 mt-2 flex items-center px-3 gap-3">
-          <span className="w-10 h-10 rounded-full bg-surface-2 border border-border-muted flex items-center justify-center text-neon">
-            <Icon name="lan" size={22} />
-          </span>
-          <div>
-            <h1 className="text-[20px] font-bold text-neon leading-tight tracking-tight">
-              NetSim Pro
-            </h1>
-            <p className="text-[13px] text-secondary">Network Engineer</p>
-          </div>
-        </div>
+        <Link href="/" aria-label="Beranda NetSim" className="mb-8 mt-2 px-3 self-start">
+          <NetSimLogo size="md" showWordmark subtitle="Network Lab" />
+        </Link>
 
         {/* Navigasi */}
         <nav className="flex-1 space-y-1.5" aria-label="Navigasi utama">
@@ -69,28 +62,32 @@ export default async function AppShell({
               <Link
                 key={item.key}
                 href={item.href}
-                className={`flex items-center gap-3 px-4 py-2.5 rounded-full text-[14px] no-underline transition-colors ${
+                aria-current={isActive ? "page" : undefined}
+                className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border text-[14px] no-underline transition-colors ${
                   isActive
-                    ? "bg-neon text-on-neon font-semibold shadow-[0_4px_12px_rgba(195,244,0,0.3)]"
-                    : "text-secondary hover:text-primary hover:bg-high"
+                    ? "bg-surface-2 border-border-muted text-neon font-semibold"
+                    : "border-transparent text-secondary hover:text-primary hover:bg-high"
                 }`}
               >
                 <Icon
                   name={item.icon}
                   size={19}
-                  className={isActive ? "text-on-neon" : ""}
                 />
                 <span className="flex-1">{item.label}</span>
+                {isActive && <span className="size-1.5 rounded-full bg-neon" />}
               </Link>
             );
           })}
         </nav>
 
         {/* CTA + Logout */}
-        <div className="mt-auto space-y-3">
+        <div className="mt-auto space-y-2 border-t border-border-soft pt-4">
+          <Link href="/sandbox" className="flex items-center gap-3 rounded-lg px-4 py-2.5 text-secondary hover:bg-high hover:text-primary">
+            <Icon name="layers" size={18} /> Mode Sandbox
+          </Link>
           <Link
             href="/dashboard/new"
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-full bg-neon text-on-neon text-[14px] font-bold no-underline hover:bg-neon-2 transition-colors shadow-[0_8px_16px_rgba(195,244,0,0.2)]"
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-neon text-on-neon text-[14px] font-bold no-underline hover:bg-neon-2 transition-colors"
           >
             <Icon name="add" size={18} />
             Simulasi Baru
@@ -112,9 +109,9 @@ export default async function AppShell({
         {/* TopAppBar */}
         <header className="h-16 bg-container border-b border-border-muted flex items-center justify-between px-4 sm:px-6 flex-shrink-0 relative z-20 gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="md:hidden text-neon shrink-0">
-              <Icon name="lan" size={22} />
-            </span>
+            <Link href="/" aria-label="Beranda NetSim" className="md:hidden inline-flex shrink-0">
+              <NetSimLogo size="sm" showWordmark={false} />
+            </Link>
             <h2 className="text-[16px] font-semibold text-primary truncate">
               {title ?? "NetSim"}
             </h2>
@@ -142,18 +139,23 @@ export default async function AppShell({
                     <Link
                       key={item.key}
                       href={item.href}
-                      className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] no-underline ${
+                      aria-current={isActive ? "page" : undefined}
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-[13px] no-underline ${
                         isActive
-                          ? "bg-neon text-on-neon font-semibold"
-                          : "text-secondary hover:text-primary hover:bg-high"
+                          ? "bg-surface-2 border-border-muted text-neon font-semibold"
+                          : "border-transparent text-secondary hover:text-primary hover:bg-high"
                       }`}
                     >
                       <Icon name={item.icon} size={16} />
                       {item.label}
+                      {isActive && <span className="ml-auto size-1.5 rounded-full bg-neon" />}
                     </Link>
                   );
                 })}
                 <div className="h-px bg-border-soft my-1" />
+                <Link href="/sandbox" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-secondary hover:bg-high hover:text-primary">
+                  <Icon name="layers" size={16} /> Mode Sandbox
+                </Link>
                 <form action={handleSignOut}>
                   <button
                     type="submit"

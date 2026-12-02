@@ -18,6 +18,8 @@ import { ConfigEditor } from "@/components/editor/config-editor";
 import { AiPanel, type ChatMsg } from "@/components/editor/ai-panel";
 import { useEditorStore, type StoredNodeConfig } from "@/components/editor/editor-store";
 import { toFlow, toStored, type FlowEdge, type FlowNode } from "@/lib/topology-types";
+import { NetSimLogo } from "@/components/brand-logo";
+import type { AuthGateReason } from "./auth-gate-modal";
 import { Icon } from "@/components/icons";
 
 type ProjectData = {
@@ -26,10 +28,28 @@ type ProjectData = {
   topologyRevision?: number;
   topology?: { nodes?: unknown[]; edges?: unknown[] } | null;
   configs?: StoredNodeConfig[];
+  draftScripts?: Record<string, string>;
   initialChatHistory?: ChatMsg[];
 };
 
-export function EditorClient({ project }: { project: ProjectData }) {
+type EditorProps = {
+  project: ProjectData;
+  mode?: "project" | "sandbox";
+  isAuthenticated?: boolean;
+  savingToCloud?: boolean;
+  localDraftUnavailable?: boolean;
+  onRequireAuth?: (reason: AuthGateReason) => void;
+  onPromoteToProject?: () => Promise<void> | void;
+  onResetSandbox?: () => void;
+};
+
+export function EditorClient({
+  project, mode = "project", isAuthenticated = true, savingToCloud = false, localDraftUnavailable = false,
+  onRequireAuth, onPromoteToProject, onResetSandbox,
+}: EditorProps) {
+  const sandbox = mode === "sandbox";
+  const guest = sandbox && !isAuthenticated;
+  const homeHref = guest ? "/" : "/dashboard";
   const router = useRouter();
   const init = useEditorStore((s) => s.init);
   const saveState = useEditorStore((s) => s.saveState);
@@ -43,7 +63,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
 
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<{ message: string; format: "png" | "zip" } | null>(null);
   const [placeholderNotice, setPlaceholderNotice] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMode, setAiMode] = useState<"chat" | "topology" | "config">("chat");
@@ -53,8 +73,13 @@ export function EditorClient({ project }: { project: ProjectData }) {
   const [zoomPct, setZoomPct] = useState(90);
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  const openAi = (mode: "chat" | "topology" | "config") => {
-    setAiMode(mode);
+  const openAi = (panelMode: "chat" | "topology" | "config") => {
+    if (sandbox) {
+      if (onRequireAuth) onRequireAuth("ai");
+      else if (isAuthenticated) void onPromoteToProject?.();
+      return;
+    }
+    setAiMode(panelMode);
     setAiOpen(true);
   };
 
@@ -65,10 +90,25 @@ export function EditorClient({ project }: { project: ProjectData }) {
     initializedProjectId.current = project.id;
     const { nodes, edges } = toFlow(project.topology as Parameters<typeof toFlow>[0]);
     init(project.id, nodes as FlowNode[], edges as FlowEdge[], {
+      localOnly: sandbox,
       serverRevision: project.topologyRevision ?? 0,
       configs: project.configs ?? [],
     });
-  }, [init, project]);
+    if (sandbox && project.draftScripts) {
+      for (const [id, script] of Object.entries(project.draftScripts)) {
+        useEditorStore.getState().setDraftScript(id, script);
+      }
+    }
+  }, [init, project, sandbox]);
+
+  useEffect(() => {
+    if (sandbox || new URLSearchParams(window.location.search).get("openAi") !== "1") return;
+    const frame = requestAnimationFrame(() => {
+      setAiMode("chat");
+      setAiOpen(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [project.id, sandbox]);
 
   // Zoom % dari React Flow (TopologyCanvas dispatch event)
   useEffect(() => {
@@ -111,7 +151,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
     if (!viewportEl) return;
     const currentNodes = useEditorStore.getState().nodes;
     if (currentNodes.length === 0) {
-      setExportError("Kanvas masih kosong — tambahkan perangkat sebelum ekspor PNG.");
+      setExportError({ format: "png", message: "Kanvas masih kosong — tambahkan perangkat sebelum ekspor PNG." });
       setExportOpen(false);
       return;
     }
@@ -143,7 +183,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
       a.click();
     } catch (e) {
       console.error("Export PNG gagal:", e);
-      setExportError("Gagal mengekspor gambar PNG. Silakan coba lagi.");
+      setExportError({ format: "png", message: "Gagal mengekspor gambar PNG. Silakan coba lagi." });
     } finally {
       setExporting(false);
     }
@@ -177,6 +217,12 @@ export function EditorClient({ project }: { project: ProjectData }) {
   }
 
   async function exportZip(allowPlaceholders = false) {
+    if (sandbox) {
+      setExportOpen(false);
+      if (guest) onRequireAuth?.("export-zip");
+      else await onPromoteToProject?.();
+      return;
+    }
     setExporting(true);
     setExportOpen(false);
     setExportError(null);
@@ -254,31 +300,26 @@ export function EditorClient({ project }: { project: ProjectData }) {
       URL.revokeObjectURL(a.href);
     } catch (e) {
       console.error("Export ZIP gagal:", e);
-      setExportError(e instanceof Error ? e.message : "Gagal mengekspor arsip ZIP.");
+      setExportError({ format: "zip", message: e instanceof Error ? e.message : "Gagal mengekspor arsip ZIP." });
     } finally {
       setExporting(false);
     }
   }
 
   return (
-    <div className="h-screen flex flex-col bg-bg text-primary overflow-hidden">
+    <div className="h-dvh flex flex-col bg-bg text-primary overflow-hidden">
       {/* ---------- TopAppBar ---------- */}
-      <header className="h-16 shrink-0 bg-container border-b border-border-muted flex items-center justify-between px-3 sm:px-6 relative z-30 gap-2">
+      <header className={`shrink-0 bg-container border-b border-border-muted flex items-center justify-between px-3 sm:px-6 relative z-30 gap-2 ${sandbox ? "max-sm:flex-wrap max-sm:py-2 sm:h-16" : "h-16"}`}>
         <div className="flex items-center gap-3 sm:gap-5 min-w-0">
           <Link
-            href="/dashboard"
+            href={homeHref}
             onClick={(e) => {
               e.preventDefault();
-              void navigateSafely("/dashboard");
+              void navigateSafely(homeHref);
             }}
             className="flex items-center gap-2 no-underline shrink-0"
           >
-            <span className="text-neon">
-              <Icon name="lan" size={24} />
-            </span>
-            <span className="text-[18px] sm:text-[20px] font-black text-neon leading-none">
-              NetSim
-            </span>
+            <NetSimLogo size="sm" showWordmark />
           </Link>
           <div className="w-px h-5 bg-border-muted hidden sm:block" />
           <div className="min-w-0">
@@ -286,15 +327,31 @@ export function EditorClient({ project }: { project: ProjectData }) {
               {project.name}
             </div>
             <div className="text-[11px] text-secondary flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-neon animate-pulse" />
-              Editor Topologi
+              {sandbox ? (
+                <>
+                  <span className="rounded-full border border-neon/20 bg-neon/5 px-1.5 text-neon">Mode Sandbox</span>
+                  {!localDraftUnavailable && saveState === "saved" && <span className="whitespace-nowrap">Draf Browser Lokal</span>}
+                </>
+              ) : (
+                <><span className="w-1.5 h-1.5 rounded-full bg-neon" /> Editor Topologi</>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className={`flex items-center gap-2 sm:gap-3 shrink-0 ${sandbox ? "max-sm:w-full max-sm:gap-1.5" : ""}`}>
+          {sandbox && (
+            <>
+              <button type="button" onClick={onResetSandbox} title="Reset Demo" aria-label="Reset Demo" disabled={savingToCloud} className="btn-dark !px-2.5 !py-1.5 whitespace-nowrap">
+                <Icon name="rotateCcw" size={15} /> <span className="hidden min-[430px]:inline">Reset Demo</span>
+              </button>
+              <button type="button" onClick={() => guest ? onRequireAuth?.("save") : void onPromoteToProject?.()} disabled={savingToCloud} className="btn-accent !px-2.5 !py-1.5 whitespace-nowrap">
+                <Icon name="save" size={15} /> Simpan Proyek
+              </button>
+            </>
+          )}
           {/* Save state pill */}
-          {saveState === "dirty" && (
+          {!sandbox && saveState === "dirty" && (
             <button
               type="button"
               onClick={() => void save()}
@@ -309,7 +366,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
               Menyimpan...
             </span>
           )}
-          {saveState === "saved" && (
+          {!sandbox && saveState === "saved" && (
             <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20 hidden sm:flex items-center gap-1">
               <Icon name="check" size={12} /> Tersimpan
             </span>
@@ -340,7 +397,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
             >
               <Icon name="download" size={15} />
               <span className="hidden sm:inline">{exporting ? "Mengekspor..." : "Ekspor"}</span>
-              <Icon name={exportOpen ? "expandL" : "chevR"} size={12} className="text-dim" />
+              <Icon name="chevDown" size={14} className={`text-dim transition-transform ${exportOpen ? "rotate-180" : ""}`} />
             </button>
             {exportOpen && (
               <div className="absolute right-0 top-full mt-1.5 z-40 card-dark w-[210px] p-1.5 shadow-xl">
@@ -375,9 +432,11 @@ export function EditorClient({ project }: { project: ProjectData }) {
           <button
             type="button"
             onClick={() => setMobilePanelOpen((v) => !v)}
-            className="lg:hidden px-2.5 py-1.5 rounded-lg bg-surface-2 border border-border-muted text-[12px] text-primary hover:border-neon cursor-pointer"
+            aria-label={mobilePanelOpen ? "Tutup Panel" : "Properti"}
+            className="lg:hidden px-2 py-1.5 rounded-lg bg-surface-2 border border-border-muted text-[12px] text-primary hover:border-neon cursor-pointer"
           >
-            {mobilePanelOpen ? "Tutup Panel" : "Properti"}
+            <Icon name="sliders" size={16} className="sm:hidden" />
+            <span className="hidden sm:inline">{mobilePanelOpen ? "Tutup Panel" : "Properti"}</span>
           </button>
 
           <button
@@ -397,11 +456,11 @@ export function EditorClient({ project }: { project: ProjectData }) {
           role="alert"
           className="bg-red-500/10 border-b border-red-500/30 px-4 py-2 text-[12px] text-red-300 flex items-center justify-between gap-3"
         >
-          <span>{exportError}</span>
+          <span>{exportError.message}</span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void exportZip(false)}
+              onClick={() => void (exportError.format === "png" ? exportPng() : exportZip(false))}
               className="underline hover:text-white cursor-pointer"
             >
               Coba Lagi
@@ -457,33 +516,36 @@ export function EditorClient({ project }: { project: ProjectData }) {
         {/* ---------- Mini rail (w-12 sm:w-16) ---------- */}
         <aside className="w-12 sm:w-16 bg-surface border-r border-border-muted flex flex-col items-center py-4 gap-5 z-10 shrink-0">
           <Link
-            href="/dashboard"
+            href={homeHref}
             onClick={(e) => {
               e.preventDefault();
-              void navigateSafely("/dashboard");
+              void navigateSafely(homeHref);
             }}
-            title="Dashboard"
+            title={guest ? "Beranda" : "Dashboard"}
+            aria-label={guest ? "Beranda" : "Dashboard"}
             className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors no-underline"
           >
             <Icon name="dashboard" size={20} />
           </Link>
           <Link
-            href="/dashboard/projects"
+            href={guest ? "/sandbox" : "/dashboard/projects"}
             onClick={(e) => {
               e.preventDefault();
-              void navigateSafely("/dashboard/projects");
+              void navigateSafely(guest ? "/sandbox" : "/dashboard/projects");
             }}
-            title="Proyek Saya"
+            title={guest ? "Sandbox Aktif" : "Proyek Saya"}
+            aria-label={guest ? "Sandbox Aktif" : "Proyek Saya"}
+            aria-current={guest ? "page" : undefined}
             className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors no-underline"
           >
-            <Icon name="folder" size={20} />
+            <Icon name={guest ? "schema" : "folder"} size={20} className={guest ? "text-neon" : undefined} />
           </Link>
-          <span
+          {!guest && <span
             title="Editor Topologi (aktif)"
-            className="bg-neon text-on-neon p-2 rounded-lg"
+            className="bg-surface-2 text-neon border border-border-muted p-2 rounded-lg"
           >
             <Icon name="schema" size={20} />
-          </span>
+          </span>}
           <button
             type="button"
             onClick={() => openAi("chat")}
@@ -491,19 +553,23 @@ export function EditorClient({ project }: { project: ProjectData }) {
             aria-label="Buka Asisten AI"
             className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors cursor-pointer"
           >
-            <Icon name="smartToy" size={20} />
+            <span className="relative inline-flex">
+                <Icon name="smartToy" size={20} />
+                {guest && <Icon name="lock" size={12} className="absolute -bottom-1 -right-1 rounded-sm bg-surface" />}
+              </span>
           </button>
           <div className="mt-auto">
             <Link
-              href="/dashboard/settings"
+              href={guest ? "/login?callbackUrl=%2Fsandbox" : "/dashboard/settings"}
               onClick={(e) => {
                 e.preventDefault();
-                void navigateSafely("/dashboard/settings");
+                void navigateSafely(guest ? "/login?callbackUrl=%2Fsandbox" : "/dashboard/settings");
               }}
-              title="Pengaturan"
+              title={guest ? "Masuk" : "Pengaturan"}
+              aria-label={guest ? "Masuk" : "Pengaturan"}
               className="text-secondary hover:text-neon hover:bg-high p-2 rounded-lg transition-colors no-underline"
             >
-              <Icon name="settings" size={20} />
+              <Icon name={guest ? "person" : "settings"} size={20} />
             </Link>
           </div>
         </aside>
@@ -586,6 +652,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
               <Icon name="sparkle" size={15} />
               <span className="hidden sm:inline">Buat Config dengan AI</span>
               <span className="sm:hidden">AI Config</span>
+              {guest && <Icon name="lock" size={12} />}
             </button>
           </div>
 
@@ -602,7 +669,7 @@ export function EditorClient({ project }: { project: ProjectData }) {
         {/* ---------- Properties/Config panel (kanan, responsif) ---------- */}
         <aside
           className={`${
-            mobilePanelOpen ? "flex fixed inset-y-16 right-0 w-full max-w-[340px]" : "hidden"
+            mobilePanelOpen ? "flex absolute inset-y-0 right-0 w-[calc(100%-3rem)] max-w-[340px]" : "hidden"
           } lg:flex lg:static lg:w-[340px] shrink-0 bg-surface border-l border-border-muted flex-col z-20 shadow-[-4px_0_15px_rgba(0,0,0,0.25)]`}
         >
           <div className="h-12 border-b border-border-muted flex items-center justify-between px-4 flex-shrink-0">
@@ -637,19 +704,22 @@ export function EditorClient({ project }: { project: ProjectData }) {
               title="Buka Asisten AI"
               className="text-secondary hover:text-neon transition-colors cursor-pointer"
             >
-              <Icon name="smartToy" size={20} />
+              <span className="relative inline-flex">
+                <Icon name="smartToy" size={20} />
+                {guest && <Icon name="lock" size={12} className="absolute -bottom-1 -right-1 rounded-sm bg-surface" />}
+              </span>
             </button>
           </div>
           {rightTab === "props" ? (
             <PropertyPanel onOpenConfig={() => setRightTab("config")} />
           ) : (
-            <ConfigEditor projectId={project.id} />
+            <ConfigEditor projectId={project.id} localOnly={sandbox} />
           )}
         </aside>
       </div>
 
       {/* ---------- AI Assistant overlay ---------- */}
-      {aiOpen && (
+      {!sandbox && aiOpen && (
         <AiPanel
           projectId={project.id}
           projectName={project.name}

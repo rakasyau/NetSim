@@ -1,12 +1,18 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { signIn } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { sanitizeCallbackUrl } from "@/lib/url-safety";
 
-export default function RegisterPage() {
+function RegisterForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"), "/dashboard");
+  const loginHref = searchParams.get("callbackUrl")
+    ? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`
+    : "/login";
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -48,10 +54,10 @@ export default function RegisterPage() {
       });
 
       if (signInRes?.error) {
-        router.push("/login");
+        router.push(loginHref);
         return;
       }
-      router.push("/dashboard");
+      router.push(callbackUrl);
       router.refresh();
     } catch {
       setError("Terjadi kesalahan koneksi. Coba lagi.");
@@ -65,7 +71,9 @@ export default function RegisterPage() {
         Buat akun NetSim
       </h1>
       <p className="text-[13px] text-secondary mb-6">
-        Gratis — untuk menyimpan topologi &amp; konfigurasi jaringannya.
+        {callbackUrl.startsWith("/sandbox")
+          ? "Daftar untuk menyimpan topologi sandbox ke proyek cloud dan mengaktifkan NetSim AI."
+          : "Simpan topologi dan konfigurasi jaringanmu dalam satu proyek cloud."}
       </p>
 
       {error && (
@@ -149,10 +157,18 @@ export default function RegisterPage() {
 
       <p className="text-[13px] text-secondary text-center mt-6">
         Sudah punya akun?{" "}
-        <Link href="/login" className="text-neon font-semibold no-underline">
+        <Link href={loginHref} className="text-neon font-semibold no-underline">
           Masuk
         </Link>
       </p>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense>
+      <RegisterForm />
+    </Suspense>
   );
 }

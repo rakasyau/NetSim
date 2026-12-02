@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Icon } from "@/components/icons";
+import { NetSimLogo } from "@/components/brand-logo";
 
 /* Layout auth — CyberNet: brand + card di tengah */
 export default function AuthLayout({
@@ -7,13 +7,14 @@ export default function AuthLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-[radial-gradient(ellipse_at_top,rgba(30,35,41,0.6),transparent_60%)]">
-      <Link href="/" className="mb-8 flex items-center gap-3 no-underline">
-        <span className="w-10 h-10 rounded-full bg-surface-2 border border-border-muted flex items-center justify-center text-neon">
-          <Icon name="lan" size={22} />
-        </span>
-        <span className="text-[24px] font-bold text-neon tracking-tight">NetSim Pro</span>
+      <Link href="/" className="mb-8" aria-label="Beranda NetSim">
+        <NetSimLogo size="lg" showWordmark subtitle="Simulasi & Konfigurasi Jaringan" />
       </Link>
       {children}
+      <nav aria-label="Navigasi autentikasi" className="mt-5 flex flex-wrap justify-center gap-x-5 text-sm text-secondary">
+        <Link href="/" className="py-2 hover:text-primary">Kembali ke beranda</Link>
+        <Link href="/sandbox" className="py-2 hover:text-neon">Coba Sandbox</Link>
+      </nav>
     </div>
   );
 }

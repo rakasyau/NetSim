@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { deviceInfo, type DeviceType } from "@/lib/device-catalog";
 import { Icon } from "@/components/icons";
 
 /* ============================================================
@@ -38,18 +39,6 @@ const STATUS_STYLE: Record<string, { text: string; dot: string }> = {
   draft: { text: "text-secondary", dot: "bg-secondary" },
   completed: { text: "text-neon", dot: "bg-neon" },
   shared: { text: "text-emerald", dot: "bg-emerald" },
-};
-
-const TYPE_ICON: Record<string, string> = {
-  router: "router",
-  switch: "hub",
-  server: "dns",
-  pc: "computer",
-  laptop: "computer",
-  ap: "lan",
-  firewall: "router",
-  cloud: "cloud",
-  printer: "print",
 };
 
 function countByType(nodes: { type: string }[]): [string, number][] {
@@ -315,6 +304,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
               <button
                 key={f.v}
                 type="button"
+                aria-pressed={vendor === f.v}
                 onClick={() => handleVendorChange(f.v)}
                 className={`px-3 sm:px-4 py-1.5 rounded-md text-[13px] sm:text-[14px] cursor-pointer transition-colors ${
                   vendor === f.v
@@ -365,11 +355,11 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
       )}
 
       {/* Table */}
-      <div className="glass-panel rounded-xl overflow-hidden shadow-lg overflow-x-auto">
+      <div className="card-dark overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-surface-2 border-b border-border-muted label-caps text-secondary">
-              <th className="py-4 px-6 w-12 text-center">
+              <th className="py-3 px-4 w-12 text-center">
                 <input
                   type="checkbox"
                   aria-label="Pilih semua proyek di halaman ini"
@@ -378,11 +368,11 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                   className="w-[18px] h-[18px] rounded-[4px] accent-[#c3f400] cursor-pointer"
                 />
               </th>
-              <th className="py-4 px-6">Nama Proyek</th>
-              <th className="py-4 px-6">Status</th>
-              <th className="py-4 px-6">Infrastruktur</th>
-              <th className="py-4 px-6 hidden sm:table-cell">Terakhir Diedit</th>
-              <th className="py-4 px-6 text-right">Aksi</th>
+              <th className="py-3 px-4">Nama Proyek</th>
+              <th className="py-3 px-4">Status</th>
+              <th className="py-3 px-4">Infrastruktur</th>
+              <th className="py-3 px-4 hidden sm:table-cell">Terakhir Diedit</th>
+              <th className="py-3 px-4 text-right">Aksi</th>
             </tr>
           </thead>
           <tbody className="text-[14px]">
@@ -401,9 +391,9 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
               return (
                 <tr
                   key={p.id}
-                  className="border-b border-border-muted hover:bg-high transition-colors group"
+                  className="border-b border-border-soft hover:bg-surface-2/65 transition-colors group"
                 >
-                  <td className="py-4 px-6 text-center">
+                  <td className="py-3 px-4 text-center">
                     <input
                       type="checkbox"
                       aria-label={`Pilih proyek ${p.name}`}
@@ -412,7 +402,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                       className="w-[18px] h-[18px] rounded-[4px] accent-[#c3f400] cursor-pointer"
                     />
                   </td>
-                  <td className="py-4 px-6">
+                  <td className="py-3 px-4">
                     <div className="flex items-center gap-3">
                       <div className="w-8 h-8 rounded bg-container flex items-center justify-center border border-border-muted text-secondary">
                         <Icon name="schema" size={16} />
@@ -430,7 +420,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                       </div>
                     </div>
                   </td>
-                  <td className="py-4 px-6">
+                  <td className="py-3 px-4">
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-container border border-border-muted text-[12px] font-semibold ${st.text}`}
                     >
@@ -438,7 +428,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                       {STATUS_LABEL[p.status] ?? "Draft"}
                     </span>
                   </td>
-                  <td className="py-4 px-6">
+                  <td className="py-3 px-4">
                     <div className="flex gap-2 flex-wrap">
                       {chips.length === 0 && (
                         <span className="text-[12px] text-dim">kosong</span>
@@ -447,23 +437,23 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                         <span
                           key={type}
                           title={type}
-                          className="px-2 py-0.5 rounded bg-container border border-border-muted text-[12px] text-secondary inline-flex items-center gap-1"
+                          className="px-2 py-0.5 rounded bg-container border border-border-muted tabular-nums text-[12px] text-secondary inline-flex items-center gap-1"
                         >
-                          <Icon name={TYPE_ICON[type] ?? "dns"} size={12} />
+                          <Icon name={deviceInfo(type as DeviceType)?.iconName ?? "server"} size={12} />
                           {count} {TYPE_SHORT[type] ?? type}
                         </span>
                       ))}
                     </div>
                   </td>
-                  <td className="py-4 px-6 text-secondary hidden sm:table-cell">
+                  <td className="py-3 px-4 text-secondary hidden sm:table-cell">
                     {formatAgo(p.updatedAt)}
                   </td>
-                  <td className="py-4 px-6">
+                  <td className="py-3 px-4">
                     <div className="flex justify-end items-center gap-1">
                       <Link
                         href={`/editor/${p.id}`}
                         title="Buka Editor"
-                        className="text-secondary hover:text-neon p-1.5 transition-colors no-underline"
+                        className="text-secondary hover:text-neon hover:bg-high inline-flex items-center justify-center rounded-md size-8 transition-colors no-underline"
                       >
                         <Icon name="cursor" size={17} />
                       </Link>
@@ -472,7 +462,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                         title="Duplikat"
                         onClick={() => void duplicateOne(p.id)}
                         disabled={busy !== null}
-                        className="text-secondary hover:text-neon p-1.5 transition-colors cursor-pointer disabled:opacity-40"
+                        className="text-secondary hover:text-neon hover:bg-high inline-flex items-center justify-center rounded-md size-8 transition-colors cursor-pointer disabled:opacity-40"
                       >
                         <Icon name="copy" size={17} />
                       </button>
@@ -481,7 +471,7 @@ export function ProjectsTable({ initialProjects }: { initialProjects: ProjectRow
                         title="Hapus"
                         onClick={() => void removeOne(p.id)}
                         disabled={busy !== null}
-                        className="text-secondary hover:text-danger p-1.5 transition-colors cursor-pointer disabled:opacity-40"
+                        className="text-secondary hover:text-danger hover:bg-high inline-flex items-center justify-center rounded-md size-8 transition-colors cursor-pointer disabled:opacity-40"
                       >
                         <Icon name="trash" size={17} />
                       </button>

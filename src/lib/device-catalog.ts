@@ -4,6 +4,7 @@
  * Warna mengikuti mockup editor (#E8734A mikrotik, #4AA8E8
  * cisco, #B08CFF linux, #F2F3F5 generic).
  * ------------------------------------------------------- */
+import type { IconName } from "@/components/icons";
 
 export type DeviceType =
   | "router"
@@ -27,8 +28,10 @@ export type DeviceInfo = {
   label: string;
   /** Nama model default (mis. "RB4011") */
   model: string;
-  /** Icon 2 huruf di node card (MK/CS/LX/PC/...) */
+  /** Icon 2 huruf ringkas (non-unicode fallback) */
   icon: string;
+  /** Nama ikon vektor seragam pada components/icons.tsx */
+  iconName: IconName;
   /** Warna aksen vendor */
   color: string;
   /** Prefix hostname otomatis (mis. "RB-", "SW-") */
@@ -53,6 +56,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Router Mikrotik",
     model: "RB4011",
     icon: "MK",
+    iconName: "router",
     color: VENDOR_COLORS.mikrotik,
     prefix: "RB-",
     defaultInterfaces: ["ether1", "ether2", "ether3"],
@@ -64,6 +68,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Switch Cisco",
     model: "2960",
     icon: "CS",
+    iconName: "switch",
     color: VENDOR_COLORS.cisco,
     prefix: "SW-",
     defaultInterfaces: ["Gi0/1", "Gi0/2", "Gi0/3"],
@@ -75,6 +80,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Server Linux",
     model: "Ubuntu 24.04",
     icon: "LX",
+    iconName: "server",
     color: VENDOR_COLORS.linux,
     prefix: "SRV-",
     defaultInterfaces: ["eth0", "eth1"],
@@ -86,6 +92,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "PC",
     model: "Workstation",
     icon: "PC",
+    iconName: "computer",
     color: VENDOR_COLORS.generic,
     prefix: "PC-",
     defaultInterfaces: ["eth0"],
@@ -97,6 +104,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Laptop",
     model: "Notebook",
     icon: "LT",
+    iconName: "laptop",
     color: VENDOR_COLORS.generic,
     prefix: "LT-",
     defaultInterfaces: ["wlan0"],
@@ -108,6 +116,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Access Point",
     model: "AP",
     icon: "AP",
+    iconName: "wifi",
     color: "#F5C542",
     prefix: "AP-",
     defaultInterfaces: ["wlan0", "eth0"],
@@ -119,6 +128,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Firewall",
     model: "CCR2004",
     icon: "FW",
+    iconName: "firewall",
     color: "#FF5C5C",
     prefix: "FW-",
     defaultInterfaces: ["ether1", "ether2"],
@@ -129,7 +139,8 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     vendor: "generic",
     label: "Cloud / Internet",
     model: "Cloud",
-    icon: "☁",
+    icon: "CL",
+    iconName: "cloud",
     color: "#8AB4F8",
     prefix: "CLD-",
     defaultInterfaces: ["eth0"],
@@ -141,6 +152,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceInfo> = {
     label: "Printer",
     model: "Printer",
     icon: "PR",
+    iconName: "print",
     color: "#C0C5D0",
     prefix: "PR-",
     defaultInterfaces: ["eth0"],

@@ -1,10 +1,7 @@
-import { redirect } from "next/navigation";
+import { LandingPage } from "@/components/landing/landing-page";
 import { auth } from "@/lib/auth";
 
-/* ---------------------------------------------------------
- * Landing — user login → /dashboard, belum → /login
- * ------------------------------------------------------- */
 export default async function HomePage() {
   const session = await auth();
-  redirect(session?.user ? "/dashboard" : "/login");
+  return <LandingPage isAuthenticated={Boolean(session?.user)} userName={session?.user?.name ?? null} />;
 }

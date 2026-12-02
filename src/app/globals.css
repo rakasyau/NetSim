@@ -66,6 +66,7 @@
 
 html {
   color-scheme: dark;
+  caret-color: var(--neon);
 }
 
 body {
@@ -73,6 +74,15 @@ body {
   color: var(--text-primary);
   font-family: var(--font-inter), system-ui, sans-serif;
   font-size: 14px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible, .input-dark:focus-visible {
+  outline: 2px solid var(--neon);
+  outline-offset: 2px;
 }
 
 ::selection {
@@ -157,11 +167,11 @@ body {
   background: var(--neon);
   color: var(--on-neon);
   transition: background 0.15s ease, box-shadow 0.15s ease;
-  box-shadow: 0 4px 12px rgba(195, 244, 0, 0.15);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 .btn-accent:hover {
   background: var(--neon-2);
-  box-shadow: 0 6px 18px rgba(195, 244, 0, 0.25);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.24);
 }
 .btn-accent:disabled {
   opacity: 0.5;
@@ -184,10 +194,12 @@ body {
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 .btn-dark:hover {
+  border-color: var(--text-dim);
   background: var(--surface-high);
 }
 
 .card-dark {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
   background: var(--surface);
   border: 1px solid var(--border-muted);
   border-radius: 0.75rem;
@@ -196,17 +208,17 @@ body {
 /* ---------- Editor: node card (CyberNet) ---------- */
 .netsim-node {
   background: var(--surface);
-  border: 1.5px solid var(--border-muted);
+  border: 1px solid var(--border-muted);
   border-radius: 12px;
   padding: 0;
-  width: 172px;
+  width: 196px;
   position: relative;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.24);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .netsim-node-selected {
   border-color: var(--neon);
-  box-shadow: 0 0 0 3px rgba(195, 244, 0, 0.14), 0 6px 20px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 0 2px rgba(168, 179, 194, 0.14), 0 5px 12px rgba(0, 0, 0, 0.25);
 }
 .netsim-node .react-flow__handle {
   z-index: 5;
@@ -217,6 +229,8 @@ body {
   gap: 9px;
   padding: 8px 10px;
   height: 44px;
+  background: var(--surface-2);
+  border-radius: 11px 11px 0 0;
   box-sizing: border-box;
 }
 .netsim-node .node-ic {
@@ -238,7 +252,7 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 120px;
+  max-width: 136px;
 }
 .netsim-node .node-vendor {
   font-size: 9.5px;
@@ -247,31 +261,35 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 120px;
+  max-width: 136px;
 }
 .netsim-node .node-iface-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 0 12px 8px;
+  padding: 0 10px 4px;
 }
 .netsim-node .node-iface {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 18px;
-  line-height: 18px;
+  height: 21px;
+  border-top: 1px solid var(--border-soft);
+  line-height: 20px;
 }
 .netsim-node .node-iface span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 9.5px;
   color: var(--text-secondary);
   letter-spacing: 0.2px;
 }
 .netsim-node .node-iface span:last-child {
+  flex-shrink: 0;
   font-size: 9.5px;
   color: var(--text-dim);
-  max-width: 80px;
+  max-width: 96px;
   text-align: right;
   white-space: nowrap;
   overflow: hidden;

@@ -165,14 +165,14 @@ function NodeEditorForm({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {/* Device Info Header */}
         <div className="flex items-center gap-3 pb-4 border-b border-border-muted">
           <div
-            className="w-10 h-10 rounded bg-surface-2 flex items-center justify-center border border-neon"
+            className="w-10 h-10 shrink-0 rounded-lg bg-surface-2 flex items-center justify-center border border-border-muted"
             style={{ color: info.color }}
           >
-            <span className="text-[13px] font-bold">{info.icon}</span>
+            <Icon name={info.iconName} size={18} />
           </div>
           <div className="min-w-0">
             <div className="font-bold text-primary truncate">{node.data.hostname}</div>
@@ -218,7 +218,7 @@ function NodeEditorForm({
         </div>
 
         {/* Interfaces */}
-        <div className="space-y-2.5 pt-1 border-t border-border-muted">
+        <div className="space-y-2.5 pt-4 border-t border-border-muted">
           <div className="flex items-center justify-between">
             <h3 className="label-caps text-secondary">
               Interfaces ({node.data.interfaces.length})
@@ -231,9 +231,7 @@ function NodeEditorForm({
               title="Tambah interface"
               aria-label="Tambah interface"
             >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
-              </svg>
+              <Icon name="add" size={18} />
             </button>
           </div>
 
@@ -309,7 +307,7 @@ function InterfaceCard({
   const up = connection !== null;
   const idPrefix = `iface-${nodeId}-${index}`;
   return (
-    <div className={`bg-surface-2 border border-border-muted rounded p-2.5 ${up ? "" : "opacity-80"}`}>
+    <div className={`bg-surface-2 border border-border-muted rounded-lg p-3 ${up ? "" : "opacity-80"}`}>
       <div className="flex items-center justify-between mb-2 gap-2">
         <input
           aria-label={`Nama interface ${index + 1}`}
@@ -331,9 +329,7 @@ function InterfaceCard({
             title="Hapus interface"
             aria-label={`Hapus interface ${iface.name}`}
           >
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
-              <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-            </svg>
+            <Icon name="close" size={13} />
           </button>
         </div>
       </div>

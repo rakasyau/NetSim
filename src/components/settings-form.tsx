@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { Icon } from "@/components/icons";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -95,7 +96,7 @@ export function SettingsForm() {
       : "-";
 
   return (
-    <div className="max-w-[520px]">
+    <div className="max-w-[560px]">
       <h2 className="text-[20px] font-semibold text-primary mb-1">Pengaturan Profil</h2>
       <p className="text-[14px] text-secondary mb-6">Perbarui informasi akunmu.</p>
 
@@ -110,13 +111,13 @@ export function SettingsForm() {
       {message && (
         <div
           role="status"
-          className="mb-4 text-[13px] bg-neon/10 border border-neon/40 text-neon rounded-lg px-3 py-2.5"
+          className="mb-4 text-[13px] bg-emerald/5 border border-emerald/25 text-emerald flex items-center gap-2 rounded-lg px-3 py-2.5"
         >
-          {message}
+          <Icon name="checkCircle" size={16} /> {message}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="card-dark p-6 flex flex-col gap-4">
+      <form onSubmit={handleSubmit} className="card-dark p-4 sm:p-6 flex flex-col gap-5">
         <div>
           <label htmlFor="settings-name" className="block label-caps text-secondary mb-1.5">
             Nama Lengkap
@@ -158,7 +159,8 @@ export function SettingsForm() {
           />
         </div>
 
-        <button type="submit" disabled={saving} className="btn-accent w-full mt-1">
+        <button type="submit" disabled={saving} className="btn-accent self-start mt-1">
+          <Icon name="save" size={15} />
           {saving ? "Menyimpan..." : "Simpan Perubahan"}
         </button>
       </form>

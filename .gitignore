@@ -49,3 +49,7 @@ next-env.d.ts
 
 # bahan (dokumen & kredensial internal)
 /bahan/
+
+# HyperFrames temporary caches & dependencies
+videos/*/.hyperframes/
+videos/*/node_modules/

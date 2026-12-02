@@ -1,10 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0B0E11"/>
-  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#2D3748" stroke-width="2"/>
-  <!-- lan icon -->
-  <rect x="10" y="26" width="14" height="12" rx="3" fill="#C3F400"/>
-  <rect x="25" y="8" width="14" height="12" rx="3" fill="#C3F400"/>
-  <rect x="40" y="26" width="14" height="12" rx="3" fill="#C3F400"/>
-  <rect x="25" y="44" width="14" height="12" rx="3" fill="#C3F400"/>
-  <path d="M17 26v-6h8M25 14v12M47 32H31M25 32H24M31 44v-6" stroke="#0B0E11" stroke-width="2.5" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0E1319" stroke="#2B3544" stroke-width="2.5"/>
+  <path d="M18 18H46M18 46H46" stroke="#2D3B4E" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 5"/>
+  <path d="M18 18L46 18" stroke="#4AA8E8" stroke-opacity="0.4" stroke-width="2" stroke-linecap="round"/>
+  <path d="M18 46V18L46 46V18" stroke="#C3F400" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="18" cy="46" r="4.4" fill="#C3F400"/>
+  <circle cx="18" cy="18" r="4.4" fill="#C3F400"/>
+  <circle cx="46" cy="46" r="4.4" fill="#C3F400"/>
+  <circle cx="46" cy="18" r="4.4" fill="#C3F400"/>
+  <circle cx="32" cy="32" r="5" fill="#6FFBBE" stroke="#0E1319" stroke-width="2.4"/>
 </svg>

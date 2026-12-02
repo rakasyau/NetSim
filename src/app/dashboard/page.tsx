@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
-import { ActivityLog, connectDB, isValidObjectId, Project } from "@/lib/db";
+import { ActivityLog, connectDB, isValidObjectId, Project, User } from "@/lib/db";
 import { ProjectList } from "@/components/project-list";
 import AppShell from "@/components/app-shell";
 import { Icon } from "@/components/icons";
@@ -49,7 +49,7 @@ export default async function DashboardPage() {
   const ownerObjectId = new mongoose.Types.ObjectId(session.user.id);
 
   await connectDB();
-  const [projects, totalProjects, completedCount, draftCount, nodeTotal, recentLogs] =
+  const [projects, totalProjects, completedCount, draftCount, nodeTotal, recentLogs, user] =
     await Promise.all([
       Project.find({ ownerId: ownerObjectId, deletedAt: null })
         .sort({ updatedAt: -1 })
@@ -77,6 +77,7 @@ export default async function DashboardPage() {
         .limit(3)
         .select("action metadata createdAt")
         .lean<ActivityRow[]>(),
+      User.findById(ownerObjectId).select("name").lean<{ name?: string } | null>(),
     ]);
 
   const serialized = projects.map((p) => ({
@@ -103,93 +104,54 @@ export default async function DashboardPage() {
 
   return (
     <AppShell active="dashboard" title="Ringkasan">
-      <div className="p-6 sm:p-8 bg-[radial-gradient(ellipse_at_top_right,rgba(30,35,41,0.5),transparent_60%)]">
+      <div className="mx-auto max-w-[1680px] p-4 sm:p-6 xl:p-8">
         {/* Page Header */}
         <div className="mb-8">
           <h2 className="text-[28px] sm:text-[32px] font-semibold tracking-tight text-primary mb-1">
-            Halo, {session.user.name?.split(" ")[0] ?? "Pengguna"}
+            Halo, {(user?.name || session.user.name || "Pengguna").trim().split(/\s+/)[0]}
           </h2>
           <p className="text-[15px] sm:text-[16px] text-secondary">
             Pantau topologi aktif dan ringkasan perangkat jaringanmu.
           </p>
         </div>
 
-        {/* Metrics Bento Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          {/* Metric 1: Total Proyek */}
-          <div className="glass-panel rounded-xl p-6 relative overflow-hidden group hover:border-neon/50 transition-colors">
-            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-              <Icon name="folder" size={56} className="text-neon" />
-            </div>
-            <p className="label-caps text-secondary mb-2">Total Proyek</p>
-            <div className="flex items-end">
-              <span className="text-[44px] font-bold leading-none text-primary">
-                {totalProjects}
-              </span>
-              <span className="text-[13px] text-neon ml-2 mb-1 flex items-center gap-1">
-                <Icon name="trend" size={14} /> {draftCount} draft
-              </span>
-            </div>
-          </div>
-
-          {/* Metric 2: Proyek Selesai */}
-          <div className="glass-panel rounded-xl p-6 relative overflow-hidden group hover:border-neon/50 transition-colors">
-            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-              <Icon name="memory" size={56} className="text-neon" />
-            </div>
-            <div className="flex justify-between items-center mb-2">
-              <p className="label-caps text-secondary">Proyek Selesai</p>
-              <span className="w-2 h-2 rounded-full bg-neon shadow-[0_0_8px_#c3f400]" />
-            </div>
-            <div className="flex items-end mb-3">
-              <span className="text-[44px] font-bold leading-none text-neon text-glow">
-                {completedCount}
-              </span>
-              <span className="text-[13px] text-secondary ml-2 mb-1">
-                dari {totalProjects} ({completedRatioPct}%)
-              </span>
-            </div>
-            <div className="w-full bg-surface-2 rounded-full h-1.5">
-              <div
-                className="bg-neon h-1.5 rounded-full"
-                style={{ width: `${completedRatioPct}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Metric 3: Perangkat Tersimpan */}
-          <div className="glass-panel rounded-xl p-6 relative overflow-hidden group hover:border-neon/50 transition-colors">
-            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-              <Icon name="dns" size={56} className="text-neon" />
-            </div>
-            <p className="label-caps text-secondary mb-2">Perangkat Tersimpan</p>
-            <div className="flex items-end">
-              <span className="text-[44px] font-bold leading-none text-primary">{nodeSum}</span>
-              <span className="text-[13px] text-secondary ml-2 mb-1">node</span>
-            </div>
-          </div>
-
-          {/* Metric 4: Aktivitas Terakhir */}
-          <div className="glass-panel rounded-xl p-6 relative overflow-hidden group hover:border-neon/50 transition-colors">
-            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-              <Icon name="history" size={56} className="text-neon" />
-            </div>
-            <p className="label-caps text-secondary mb-2">Aktivitas Terakhir</p>
-            <div className="flex flex-col gap-3 mt-2 pr-12">
-              {recent.length === 0 && (
-                <p className="text-[13px] text-dim">Belum ada aktivitas tercatat.</p>
-              )}
-              {recent.map((r) => (
-                <div key={r.id} className="flex items-center gap-2 min-w-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-neon flex-shrink-0" />
-                  <span className="text-[12.5px] text-primary truncate flex-1" title={r.label}>
-                    {r.label}
-                  </span>
-                  <span className="text-[11.5px] text-dim shrink-0">{r.ago}</span>
+        <div className="mb-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.35fr]">
+          {[
+            { label: "Total Proyek", icon: "folder", value: totalProjects, detail: `${draftCount} draft` },
+            { label: "Proyek Selesai", icon: "checkCircle", value: completedCount, detail: `${completedRatioPct}% dari total`, progress: completedRatioPct },
+            { label: "Perangkat Tersimpan", icon: "server", value: nodeSum, detail: "node" },
+          ].map((metric) => (
+            <section key={metric.label} className="card-dark flex flex-col gap-4 p-4 xl:p-5">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 shrink-0 grid place-items-center rounded-lg bg-surface-2 text-secondary"><Icon name={metric.icon} size={18} /></span>
+                <h3 className="text-[13px] font-medium text-secondary">{metric.label}</h3>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="tabular-nums text-4xl font-semibold tracking-tight">{metric.value}</span>
+                <span className="tabular-nums text-xs text-dim">{metric.detail}</span>
+              </div>
+              {metric.progress !== undefined && (
+                <div className="h-1 rounded-full bg-surface-2">
+                  <div className="h-full rounded-full bg-neon/75" style={{ width: `${metric.progress}%` }} />
                 </div>
-              ))}
+              )}
+            </section>
+          ))}
+          <section className="card-dark p-4 xl:p-5">
+            <div className="mb-2 flex items-center gap-2.5">
+              <span className="grid w-9 h-9 place-items-center rounded-lg bg-surface-2 text-secondary"><Icon name="history" size={18} /></span>
+              <h3 className="text-[13px] font-medium text-secondary">Aktivitas Terakhir</h3>
             </div>
-          </div>
+            {recent.length === 0 && <p className="text-xs text-dim">Belum ada aktivitas tercatat.</p>}
+            <ul className="divide-y divide-border-soft">
+              {recent.map((r) => (
+                <li key={r.id} className="flex items-center gap-2 py-1.5">
+                  <span className="flex-1 truncate text-xs text-primary" title={r.label}>{r.label}</span>
+                  <span className="tabular-nums shrink-0 text-[11px] text-dim">{r.ago}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
 
         {/* Proyek Terakhir */}

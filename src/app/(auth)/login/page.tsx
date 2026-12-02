@@ -11,6 +11,9 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"), "/dashboard");
+  const registerHref = searchParams.get("callbackUrl")
+    ? `/register?callbackUrl=${encodeURIComponent(callbackUrl)}`
+    : "/register";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -48,7 +51,9 @@ function LoginForm() {
         Masuk ke NetSim
       </h1>
       <p className="text-[13px] text-secondary mb-6">
-        Lanjutkan simulasi topologi jaringanmu.
+        {callbackUrl.startsWith("/sandbox")
+          ? "Masuk untuk menyimpan topologi sandbox ke proyek cloud dan mengaktifkan NetSim AI."
+          : "Lanjutkan simulasi topologi jaringanmu."}
       </p>
 
       {error && (
@@ -100,7 +105,7 @@ function LoginForm() {
 
       <p className="text-[13px] text-secondary text-center mt-6">
         Belum punya akun?{" "}
-        <Link href="/register" className="text-neon font-semibold no-underline">
+        <Link href={registerHref} className="text-neon font-semibold no-underline">
           Daftar
         </Link>
       </p>

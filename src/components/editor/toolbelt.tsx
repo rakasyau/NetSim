@@ -5,30 +5,24 @@
  * Mendukung drag-and-drop ke kanvas MAUPUN klik/keyboard untuk
  * aksesibilitas & layar sempit, plus memoized validation.
  * ------------------------------------------------------- */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createDefaultNode, DEVICE_CATALOG, TOOLBELT_ORDER, type DeviceType } from "@/lib/device-catalog";
 import { useEditorStore } from "@/components/editor/editor-store";
 import { validateTopology } from "@/lib/topology-validation";
 import { getEdgeSourceInterface, getEdgeTargetInterface, type FlowNode } from "@/lib/topology-types";
 import { Icon } from "@/components/icons";
 
-const TYPE_ICON: Record<string, string> = {
-  router: "router",
-  switch: "hub",
-  server: "dns",
-  pc: "computer",
-  laptop: "computer",
-  ap: "lan",
-  firewall: "router",
-  cloud: "cloud",
-  printer: "print",
-};
-
 export function Toolbelt() {
   const nodes = useEditorStore((s) => s.nodes);
   const edges = useEditorStore((s) => s.edges);
   const addNode = useEditorStore((s) => s.addNode);
   const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (!window.matchMedia("(max-width: 767px)").matches) return;
+    const frame = requestAnimationFrame(() => setCollapsed(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   // Abaikan perubahan posisi x/y agar validasi tidak dipindai ulang setiap langkah drag
   const semanticKey = useMemo(
@@ -87,9 +81,9 @@ export function Toolbelt() {
   }
 
   return (
-    <div className="absolute left-3 top-3 sm:left-4 sm:top-4 z-20 bg-surface/95 backdrop-blur-md border border-border-muted rounded-lg shadow-lg w-44 sm:w-52 flex flex-col max-h-[calc(100%-1.5rem)] overflow-y-auto">
+    <div className={`absolute left-3 top-3 sm:left-4 sm:top-4 z-20 bg-surface/95 backdrop-blur-md border border-border-muted rounded-lg shadow-lg ${collapsed ? "w-32" : "w-44 sm:w-52"} flex flex-col max-h-[calc(100%-1.5rem)] overflow-y-auto`}>
       {/* Header */}
-      <div className="p-2 border-b border-border-muted flex items-center justify-between gap-2">
+      <div className="px-3 py-2 border-b border-border-muted flex items-center justify-between gap-2">
         <span className="label-caps text-secondary">Pustaka</span>
         <button
           type="button"
@@ -122,7 +116,7 @@ export function Toolbelt() {
                     className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[13px] font-bold shrink-0"
                     style={{ background: `${info.color}22`, color: info.color }}
                   >
-                    <Icon name={TYPE_ICON[t] ?? "dns"} size={16} />
+                    <Icon name={info.iconName} size={16} />
                   </span>
                   <span className="text-[12.5px] font-medium truncate">{info.label}</span>
                 </button>

@@ -7,13 +7,13 @@
  * ============================================================ */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { useEditorStore } from "@/components/editor/editor-store";
+import { useEditorStore, type StoredNodeConfig } from "@/components/editor/editor-store";
 import { lintConfig } from "@/lib/linters";
 import { templatesForNode } from "@/lib/templates";
 
 const CONFIG_TYPES = new Set(["router", "switch", "server", "firewall"]);
 
-export function ConfigEditor({ projectId }: { projectId: string }) {
+export function ConfigEditor({ projectId, localOnly = false }: { projectId: string; localOnly?: boolean }) {
   const nodes = useEditorStore((s) => s.nodes);
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
   const selectNode = useEditorStore((s) => s.selectNode);
@@ -87,38 +87,30 @@ export function ConfigEditor({ projectId }: { projectId: string }) {
     setError(null);
     setSavedBannerFor(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/configs`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: targetId, script: scriptToSave, generatedBy: "user" }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        configs?: {
-          nodeId: string;
-          vendor: "mikrotik" | "cisco" | "linux" | "generic";
-          script: string;
-          generatedBy: "user" | "ai";
-          isValid: boolean | null;
-        }[];
-      };
-      if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan konfigurasi.");
-      if (Array.isArray(data.configs)) {
-        commitSavedConfigs(data.configs);
-      } else {
-        const targetNode = nodes.find((n) => n.id === targetId);
-        if (targetNode) {
-          commitSavedConfigs([
-            {
-              nodeId: targetId,
-              vendor: targetNode.data.vendor,
-              script: scriptToSave,
-              generatedBy: "user",
-              isValid: lint.isValid,
-            },
-          ]);
-        }
+      const target = nodes.find((n) => n.id === targetId);
+      if (!target) return;
+      const { type, vendor } = target.data;
+      let configs: StoredNodeConfig[] = [{
+        nodeId: targetId,
+        vendor,
+        script: scriptToSave,
+        generatedBy: "user",
+        isValid: lintConfig({ type, vendor }, scriptToSave).isValid,
+      }];
+      if (!localOnly) {
+        const res = await fetch(`/api/projects/${projectId}/configs`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nodeId: targetId, script: scriptToSave, generatedBy: "user" }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          configs?: StoredNodeConfig[];
+        };
+        if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan konfigurasi.");
+        if (Array.isArray(data.configs)) configs = data.configs;
       }
+      commitSavedConfigs(configs);
       setSavedBannerFor(targetId);
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
       savedTimerRef.current = setTimeout(() => setSavedBannerFor(null), 2500);
@@ -225,11 +217,12 @@ export function ConfigEditor({ projectId }: { projectId: string }) {
         )}
 
         {/* Editor script */}
-        <div>
-          <div className="flex items-center justify-between mb-1.5 gap-2">
+        <div className="rounded-lg border border-border-muted bg-bg">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border-muted px-3 py-2">
             <label htmlFor="config-script-textarea" className="block label-caps text-secondary">
-              Script CLI {isDirtyConfig ? "(Belum disimpan)" : ""}
+              Script CLI {isDirtyConfig && <span title="Belum disimpan" aria-label="Belum disimpan">•</span>}
             </label>
+            <span title={node?.data.hostname} className="max-w-full truncate rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-secondary">{node?.data.hostname}</span>
             <span
               className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
                 lint.isValid && lint.placeholders.length === 0
@@ -258,7 +251,7 @@ export function ConfigEditor({ projectId }: { projectId: string }) {
             spellCheck={false}
             placeholder={`# Script ${node?.data.vendor === "mikrotik" ? "RouterOS" : node?.data.vendor === "cisco" ? "Cisco IOS" : "netplan/Linux"}\n# Ctrl+Enter untuk menyimpan`}
             rows={15}
-            className="w-full bg-surface-2 border border-border-muted rounded-lg px-3 py-2.5 font-mono text-[12px] text-primary leading-relaxed focus:outline-none focus:border-neon focus:ring-1 focus:ring-neon/50 resize-y placeholder:text-dim"
+            className="block w-full bg-transparent rounded-b-lg px-3 py-2.5 font-mono text-[12px] text-primary leading-relaxed focus:outline-none focus:border-neon focus:ring-1 focus:ring-neon/50 resize-y placeholder:text-dim"
           />
         </div>
 
@@ -280,12 +273,12 @@ export function ConfigEditor({ projectId }: { projectId: string }) {
       </div>
 
       {/* Footer */}
+      {savedBannerFor === node?.id && !isDirtyConfig && (
+        <div role="status" className="px-4 py-2 text-[12px] text-emerald flex items-center gap-2">
+          <Icon name="check" size={14} /> {localOnly ? "Tersimpan di draf lokal Sandbox" : "Tersimpan"}
+        </div>
+      )}
       <div className="p-4 border-t border-border-muted bg-container flex items-center gap-2">
-        {savedBannerFor === node?.id && (
-          <span className="text-[12px] text-emerald flex items-center gap-1 flex-shrink-0">
-            <Icon name="check" size={13} /> Tersimpan
-          </span>
-        )}
         {activeScript.trim().length > 0 && (
           <button
             type="button"
@@ -301,12 +294,10 @@ export function ConfigEditor({ projectId }: { projectId: string }) {
           type="button"
           onClick={() => void save()}
           disabled={saving || !node}
-          className="btn-accent flex-1 !py-2 text-[12.5px] truncate"
+          className="btn-accent flex-1 !py-2 text-[12.5px] whitespace-nowrap"
         >
-          <Icon name="terminal" size={14} />
-          <span className="truncate">
-            {saving ? "Menyimpan..." : `Simpan (${node?.data.hostname ?? "-"})`}
-          </span>
+          <Icon name="save" size={15} />
+          {saving ? "Menyimpan..." : "Simpan Config"}
         </button>
       </div>
     </div>

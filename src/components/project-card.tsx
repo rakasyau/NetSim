@@ -94,10 +94,10 @@ export function ProjectCard({
   });
 
   return (
-    <div className="card-dark p-5 hover:border-neon/40 transition-colors relative group">
-      <div className="flex items-start justify-between mb-2 gap-2">
+    <div className="card-dark flex flex-col gap-3 p-4 sm:p-5 hover:border-secondary/55 transition-colors relative group">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded bg-container border border-border-muted flex items-center justify-center text-secondary flex-shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-surface-2 border border-border-muted flex items-center justify-center text-secondary flex-shrink-0">
             <Icon name="schema" size={16} />
           </div>
           <h4 className="font-semibold text-[14px] text-primary truncate group-hover:text-neon transition-colors">
@@ -107,12 +107,12 @@ export function ProjectCard({
         <StatusBadge status={project.status} />
       </div>
 
-      <p className="text-[12px] text-secondary line-clamp-2 mb-3 min-h-[32px]">
+      <p className="text-[13px] leading-relaxed text-secondary line-clamp-2">
         {project.description || "Tanpa deskripsi"}
       </p>
 
       {project.tags.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mb-3">
+        <div className="flex flex-wrap gap-1.5">
           {project.tags.slice(0, 3).map((t) => (
             <span
               key={t}
@@ -124,16 +124,16 @@ export function ProjectCard({
         </div>
       )}
 
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] text-dim font-mono">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border-soft pt-3">
+        <span className="tabular-nums text-[11px] text-dim">
           {project.nodeCount} perangkat · {date}
         </span>
         <div className="flex items-center gap-1">
           <Link
             href={`/editor/${project.id}`}
-            className="text-[12px] text-neon font-semibold no-underline hover:underline"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-neon font-semibold no-underline hover:bg-surface-2"
           >
-            Buka →
+            Buka <Icon name="arrowRight" size={14} />
           </Link>
           <div className="relative">
             <button
@@ -142,6 +142,7 @@ export function ProjectCard({
               disabled={busy}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-dim hover:bg-high hover:text-primary cursor-pointer disabled:opacity-40"
               aria-label="Aksi proyek"
+              aria-expanded={menuOpen}
             >
               <Icon name="more" size={17} />
             </button>

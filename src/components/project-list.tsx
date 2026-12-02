@@ -64,8 +64,8 @@ export function ProjectList({ initialProjects }: { initialProjects: ProjectSumma
   return (
     <>
       {/* Toolbar: search + filter */}
-      <div className="flex items-center gap-3 mb-5 flex-wrap">
-        <div className="relative flex-1 max-w-[340px]">
+      <div className="flex flex-wrap items-center gap-2.5 mb-5">
+        <div className="relative basis-full sm:basis-[200px] sm:flex-1 sm:max-w-[340px]">
           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none">
             <Icon name="search" size={17} />
           </span>
@@ -90,6 +90,7 @@ export function ProjectList({ initialProjects }: { initialProjects: ProjectSumma
             <button
               key={f.v}
               type="button"
+              aria-pressed={status === f.v}
               onClick={() => setStatus(f.v)}
               className={`text-[12px] px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
                 status === f.v
@@ -102,7 +103,7 @@ export function ProjectList({ initialProjects }: { initialProjects: ProjectSumma
           ))}
         </div>
 
-        <div className="flex-1" />
+        <div className="hidden sm:block flex-1" />
 
         <button type="button" className="btn-accent text-[13px]" onClick={() => setDialogOpen(true)}>
           <Icon name="add" size={16} />
@@ -142,7 +143,7 @@ export function ProjectList({ initialProjects }: { initialProjects: ProjectSumma
       )}
 
       {projects.length > 0 && (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4">
           {projects.map((p) => (
             <ProjectCard
               key={p.id}

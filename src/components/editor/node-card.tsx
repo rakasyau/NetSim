@@ -2,20 +2,21 @@
 
 /* ---------------------------------------------------------
  * NodeCard — custom node React Flow, porting gaya mockup:
- * head (icon 2-huruf + hostname + vendor) + baris interface.
+ * head (ikon perangkat + hostname + vendor) + baris interface.
  * Handle kiri/kanan disejajarkan PER BARIS interface agar
  * kabel menempel di interface yang benar (bukan di head).
  * ------------------------------------------------------- */
+import { Icon } from "@/components/icons";
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { deviceInfo } from "@/lib/device-catalog";
 import type { FlowNode } from "@/lib/topology-types";
 
-/* HEAD_H + i*ROW_H + ROW_H/2 - 3.5 → titik tengah baris interface ke-i */
+/* HEAD_H + i*ROW_H + ROW_H/2 → titik tengah baris interface ke-i */
 const HEAD_H = 44;
 const ROW_H = 21;
 function handleTop(i: number) {
-  return `${HEAD_H + i * ROW_H + ROW_H / 2 - 3.5}px`;
+  return `${HEAD_H + i * ROW_H + ROW_H / 2}px`;
 }
 
 function NodeCardInner({ data, selected }: NodeProps<FlowNode>) {
@@ -58,10 +59,10 @@ function NodeCardInner({ data, selected }: NodeProps<FlowNode>) {
           className="node-ic"
           style={{ background: `${info.color}24`, color: info.color }}
         >
-          {info.icon}
+          <Icon name={info.iconName} size={15} />
         </div>
         <div className="min-w-0">
-          <div className="node-name">{data.hostname}</div>
+          <div className="node-name" title={data.hostname}>{data.hostname}</div>
           <div className="node-vendor">
             {info.label}
             {data.model ? ` · ${data.model}` : ""}
@@ -76,14 +77,13 @@ function NodeCardInner({ data, selected }: NodeProps<FlowNode>) {
             key={i}
             className="node-iface"
             style={{
-              top: HEAD_H + i * ROW_H,
               height: ROW_H,
             }}
           >
             <span className="font-mono text-[10px] text-secondary">
               {iface.name}
             </span>
-            <span className="font-mono text-[10px] text-dim truncate">
+            <span title={iface.ip} className="font-mono text-[10px] text-dim truncate">
               {iface.ip || "—"}
             </span>
           </div>
